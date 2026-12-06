@@ -51,6 +51,10 @@ The app bundle is built locally and is not committed to this repository.
 
 Native macOS app: **1.2.0 (build 20)**.
 
+The app icon is in [`assets/ledger-app-icon.png`](assets/ledger-app-icon.png).
+For the repository's GitHub social preview, use
+[`assets/social-preview.png`](assets/social-preview.png).
+
 ## Credits
 
 App development: **Prabhudatt Agrawal**  
