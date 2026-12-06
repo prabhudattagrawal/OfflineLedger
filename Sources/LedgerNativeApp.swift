@@ -1,0 +1,85 @@
+import SwiftUI
+
+@main
+struct LedgerNativeApp: App {
+    @StateObject private var store = LedgerStore()
+    @AppStorage("ledger.appearance") private var appearance = "system"
+
+    var body: some Scene {
+        WindowGroup("Ledger") {
+            LedgerRootView()
+                .environmentObject(store)
+                .task { await store.startup() }
+                .preferredColorScheme(colorScheme)
+        }
+        .defaultSize(width: 1280, height: 850)
+        .windowResizability(.contentMinSize)
+
+        Settings {
+            AppPreferencesView()
+        }
+
+        .commands {
+            CommandGroup(replacing: .newItem) {}
+            CommandGroup(replacing: .appInfo) {
+                Button("About Ledger") {
+                    NSApplication.shared.orderFrontStandardAboutPanel(options: [
+                        .applicationName: "Ledger",
+                        .applicationVersion: "1.2.0",
+                        .applicationIcon: NSImage(named: "AppIcon")!,
+                        .credits: NSAttributedString(
+                            string: "Ledger – Personal Finance Tracker\n\nVersion 1.2.0 (Build 20)\n\nDeveloper: Prabhudatt Agrawal\nCompany: Malhuwan Solutions\nAI Agent: OpenAI GPT-6 Luna\n\n© 2026 Malhuwan Solutions. All rights reserved.\n\nLocal-first privacy: all data stays on this Mac.",
+                            attributes: [.font: NSFont.systemFont(ofSize: 11)]
+                        )
+                    ])
+                }
+            }
+            CommandGroup(after: .textEditing) {
+                Button("Save Ledger") {
+                    Task { await store.save() }
+                }
+                .keyboardShortcut("s", modifiers: .command)
+                Button("Reload Ledger") {
+                    Task { await store.load() }
+                }
+                .keyboardShortcut("r", modifiers: .command)
+            }
+        }
+    }
+
+    private var colorScheme: ColorScheme? {
+        switch appearance {
+        case "light": .light
+        case "dark": .dark
+        default: nil
+        }
+    }
+}
+
+private struct AppPreferencesView: View {
+    @AppStorage("ledger.appearance") private var appearance = "system"
+
+    var body: some View {
+        Form {
+            Section("Basic") {
+                Picker("Appearance", selection: $appearance) {
+                    Text("System").tag("system")
+                    Text("Light").tag("light")
+                    Text("Dark").tag("dark")
+                }
+                .pickerStyle(.segmented)
+            }
+
+            Section("Privacy & security") {
+                Label("Ledger stores data locally on this Mac.", systemImage: "internaldrive")
+                Label("Ledger does not need internet access for normal use.", systemImage: "wifi.slash")
+                Text("Manage your profile password, encrypted data, imports, and exports from the in-app Settings page.")
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+            }
+        }
+        .formStyle(.grouped)
+        .padding()
+        .frame(width: 460, height: 300)
+    }
+}
