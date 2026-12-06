@@ -1,0 +1,2 @@
+Connectivity test file for OfflineLedger.
+Created to verify GitHub push access.
