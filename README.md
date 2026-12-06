@@ -36,16 +36,8 @@ after setup.
 
 ## Build
 
-Build requirements: macOS, Xcode, and Python 3.9 or newer. On first build,
-runtime setup may download the Python dependencies listed in
-`Resources/LedgerRuntime/requirements.txt`.
-
-```sh
-LEDGER_DESTINATION="$HOME/Applications" ./build-app.sh
-open "$HOME/Applications/Ledger v1.2.app"
-```
-
-The app bundle is built locally and is not committed to this repository.
+See [INSTALL.md](INSTALL.md) for prerequisites, build/install steps, and
+troubleshooting. The app bundle is built locally and is not committed here.
 
 ## Version
 
@@ -54,6 +46,10 @@ Native macOS app: **1.2.0 (build 20)**.
 The app icon is in [`assets/ledger-app-icon.png`](assets/ledger-app-icon.png).
 For the repository's GitHub social preview, use
 [`assets/social-preview.png`](assets/social-preview.png).
+
+## License
+
+OfflineLedger is made available under the [MIT License](LICENSE).
 
 ## Credits
 
