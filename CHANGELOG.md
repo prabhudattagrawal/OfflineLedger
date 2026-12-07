@@ -1,0 +1,152 @@
+# Changelog
+
+All notable changes to OfflineLedger are documented here.
+
+## [1.0.0] - 2026-09-06
+
+Initial public baseline.
+
+### Added
+
+- Dockerized local web app, run on the Mac and opened in the browser at
+  `https://localhost:4173`.
+- Profile sign-in by name only, with no password.
+- Income and expense entries with a date.
+
+## [1.0.1] - 2026-09-13
+
+### Added
+
+- Edit and delete existing income and expense entries.
+- Monthly dashboard totals: income, expenses, and net.
+- Configurable preferred currency.
+
+## [1.0.2] - 2026-09-29
+
+### Added
+
+- Categories for income and expenditure.
+- Accounts support, with a default account for new entries.
+
+## [1.0.3] - 2026-10-06
+
+### Added
+
+- Transfers between accounts.
+- Derived account balances from opening balance plus activity.
+- Activity search and filters (month, type, text).
+
+## [1.0.4] - 2026-10-13
+
+### Added
+
+- Sorting and pagination on the activity list.
+- Per-account running balances.
+- CSV export of all transactions.
+- Monthly and per-category reports.
+
+## [1.0.5] - 2026-10-20
+
+### Added
+
+- Dark mode, with a light/dark theme toggle.
+- Theme-aware styling across dashboard, activity, and forms.
+
+## [1.1.0] - 2026-10-27
+
+The big native rewrite.
+
+### Added
+
+- Native SwiftUI macOS app, replacing the localhost browser UI.
+- Private stdin/stdout bridge (`Resources/native-bridge.py`) to the Python
+  engine — no localhost server, no `URLSession`.
+- Native profile sign-in and profile creation, with no data migration.
+- Overview dashboard, Activity (search/filter/CRUD), Accounts, and Categories.
+- Parquet + ZIP import and full-ledger/per-table Parquet export.
+- Matte icon with the `#5b63e6` brand purple, full icon rendition set,
+  `Assets.car` + `AppIcon.icns`, and `AccentColor` (`#5b63e6` light,
+  `#969aff` dark).
+
+### Fixed
+
+- Login requests cancelled by the old localhost dependency.
+- Blank and opaque Dock/Finder app icon.
+- Left-sidebar items that did not respond to clicks.
+- Bridge subprocesses that could outlive their response.
+- Transaction type changes retaining incompatible relation fields.
+- Packaging dependence on a previously installed app for the runtime.
+- Sign-in inheriting the signed-in window's 980-point minimum width.
+- Blank icon after updates from stale Launch Services and a bundle-ID mismatch.
+
+## [1.1.1] - 2026-11-06
+
+### Added
+
+- Optional profile passwords, PBKDF2-hashed; passwordless profiles still allowed.
+- Password set and change flows.
+- Encrypted Parquet snapshots keyed by `data.key` under
+  `~/Library/Application Support/Ledger/`.
+
+## [1.1.2] - 2026-11-17
+
+### Added
+
+- Monthly budgets per category, with progress against spend.
+- Recurring income and expense schedules, posted on request.
+- Category priority rules for auto-assignment.
+
+## [1.1.3] - 2026-11-28
+
+### Added
+
+- Loans and EMI tracking, with principal/interest splits.
+- Investments, funded by account transfers.
+- Refund and adjustment transaction types.
+- Maintenance backups of encrypted snapshots.
+
+## [1.2.0] - 2026-12-02
+
+### Added
+
+- Receipt scanning: Apple Vision OCR first, automatic Tesseract fallback, and
+  manual retry. Extracts amount, date, and merchant, and suggests a category.
+- Bridge actions `categorize` and `receiptFields`; `LedgerStore` gained
+  `suggestCategory(merchant:description:)`.
+- `ReceiptCaptureSheet` UI.
+
+### Changed
+
+- Engine refactored from `server.py` to `ledger_engine.py` (~1,106 lines),
+  dropping server, session, TLS, and multipart code and adding
+  `extract_receipt_fields()` and `suggest_receipt_category()`.
+- `LedgerViews.swift` grew ~613 lines (1,820 → 2,433).
+
+## [1.2.1] - 2026-12-05
+
+### Added
+
+- Clearer retry path for Tesseract after a failed Vision pass.
+- Guidance when a profile cannot yet save a receipt ("Open Accounts" /
+  "Open Categories").
+- Currency-marker detection notice when a receipt amount is treated as INR.
+- "Scan receipt" copy clarified to state the receipt file is not saved.
+
+## [1.2.3] - 2026-12-07
+
+### Changed
+
+- App and product renamed to OfflineLedger, installed at
+  `~/Applications/OfflineLedger.app`.
+- Bundle identity set to `com.malhuwan.offlineledger`, version `1.2.3 (23)`.
+- Login window title `WindowGroup("Ledger")` → `WindowGroup("OfflineLedger")`.
+- Build script, `Info.plist`, Xcode project, README, and INSTALL updated;
+  ad-hoc signing kept.
+- About panel title changed to `OfflineLedger – Personal Finance` and
+  `Code Reviewer: DeepSeek V4.1 Flash Free` added.
+- Repository `prabhudattagrawal/OfflineLedger` reconstructed from the installed
+  app's newer engine and pushed as `685e5cf`.
+
+### Removed
+
+- Company and copyright credit lines from the About panel.
