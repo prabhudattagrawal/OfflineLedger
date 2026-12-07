@@ -2,11 +2,11 @@
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")" && pwd -P)"
-DESTINATION="${LEDGER_DESTINATION:-$ROOT/..}"
-APP="$DESTINATION/Ledger v1.2.app"
+DESTINATION="${LEDGER_DESTINATION:-$HOME/Applications}"
+APP="$DESTINATION/OfflineLedger.app"
 PRODUCT="$ROOT/build/DerivedData/Build/Products/Release/Ledger.app"
 RUNTIME="$ROOT/Resources/LedgerRuntime"
-if [ ! -f "$RUNTIME/server.py" ] || [ ! -f "$RUNTIME/requirements.txt" ]; then
+if [ ! -f "$RUNTIME/server.py" ] || [ ! -f "$RUNTIME/ledger_engine.py" ] || [ ! -f "$RUNTIME/requirements.txt" ]; then
   echo "Repository Ledger runtime is missing: $RUNTIME" >&2
   exit 1
 fi
@@ -16,7 +16,8 @@ if ! /usr/bin/xcrun --find xcodebuild >/dev/null 2>&1; then
   exit 1
 fi
 
-for file in "$RUNTIME/server.py" "$RUNTIME/requirements.txt"; do
+for file in "$RUNTIME/server.py" "$RUNTIME/ledger_engine.py" "$RUNTIME/requirements.txt" \
+            "$ROOT/Resources/native-bridge.py" "$ROOT/Resources/setup-private-runtime.sh"; do
   if [ ! -f "$file" ]; then
     echo "Required Ledger runtime file is missing: $file" >&2
     exit 1
@@ -73,8 +74,11 @@ done
 
 /bin/bash "$APP/Contents/Resources/setup-private-runtime.sh"
 
-/usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString 1.2.0" "$APP/Contents/Info.plist"
-/usr/libexec/PlistBuddy -c "Set :CFBundleVersion 20" "$APP/Contents/Info.plist"
+/usr/libexec/PlistBuddy -c "Set :CFBundleName OfflineLedger" "$APP/Contents/Info.plist"
+/usr/libexec/PlistBuddy -c "Set :CFBundleDisplayName OfflineLedger" "$APP/Contents/Info.plist"
+/usr/libexec/PlistBuddy -c "Set :CFBundleIdentifier com.malhuwan.offlineledger" "$APP/Contents/Info.plist"
+/usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString 1.2.3" "$APP/Contents/Info.plist"
+/usr/libexec/PlistBuddy -c "Set :CFBundleVersion 23" "$APP/Contents/Info.plist"
 /usr/libexec/PlistBuddy -c "Set :CFBundleIconFile AppIcon" "$APP/Contents/Info.plist"
 
 /usr/bin/codesign --force --deep --sign - "$APP"
@@ -90,6 +94,7 @@ test -s "$APP/Contents/Resources/native-bridge.py"
 test -s "$APP/Contents/Resources/AppIcon.icns"
 test -s "$APP/Contents/Resources/Assets.car"
 test -s "$APP/Contents/Resources/LedgerRuntime/server.py"
+test -s "$APP/Contents/Resources/LedgerRuntime/ledger_engine.py"
 if [ -d "$APP/Contents/Resources/Tesseract" ]; then
   test -x "$APP/Contents/Resources/Tesseract/bin/tesseract"
   test -s "$APP/Contents/Resources/Tesseract/tessdata/eng.traineddata"

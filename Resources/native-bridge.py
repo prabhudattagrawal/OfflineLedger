@@ -8,7 +8,7 @@ from pathlib import Path
 
 runtime = Path(os.environ["LEDGER_RUNTIME"])
 sys.path.insert(0, str(runtime))
-import ledger_engine as server  # noqa: E402
+import server  # noqa: E402
 
 
 def profile_for(payload):
@@ -60,6 +60,15 @@ def dispatch(payload):
             "data": state(profile),
             "revision": server.snapshot_generation(profile),
         }
+    if action == "categorize":
+        profile = profile_for(payload)
+        return server.suggest_receipt_category(
+            profile,
+            payload.get("merchant", ""),
+            payload.get("description", ""),
+        )
+    if action == "receiptFields":
+        return server.extract_receipt_fields(payload.get("text", ""))
     if action == "save":
         profile = profile_for(payload)
         records = payload.get("data")

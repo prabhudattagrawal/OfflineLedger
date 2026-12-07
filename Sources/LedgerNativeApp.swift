@@ -6,7 +6,7 @@ struct LedgerNativeApp: App {
     @AppStorage("ledger.appearance") private var appearance = "system"
 
     var body: some Scene {
-        WindowGroup("Ledger") {
+        WindowGroup("OfflineLedger") {
             LedgerRootView()
                 .environmentObject(store)
                 .task { await store.startup() }
@@ -25,10 +25,10 @@ struct LedgerNativeApp: App {
                 Button("About Ledger") {
                     NSApplication.shared.orderFrontStandardAboutPanel(options: [
                         .applicationName: "Ledger",
-                        .applicationVersion: "1.2.0",
+                        .applicationVersion: "1.2.3",
                         .applicationIcon: NSImage(named: "AppIcon")!,
                         .credits: NSAttributedString(
-                            string: "Ledger – Personal Finance Tracker\n\nVersion 1.2.0 (Build 20)\n\nDeveloper: Prabhudatt Agrawal\nCompany: Malhuwan Solutions\nAI Agent: OpenAI GPT-6 Luna\n\n© 2026 Malhuwan Solutions. All rights reserved.\n\nLocal-first privacy: all data stays on this Mac.",
+                            string: "Ledger – Personal Finance Tracker\n\nVersion 1.2.3 (Build 23)\n\nDeveloper: Prabhudatt Agrawal\nCompany: Malhuwan Solutions\nAI Agent: OpenAI GPT-6 Luna\n\n© 2026 Malhuwan Solutions. All rights reserved.\n\nLocal-first privacy: all data stays on this Mac.",
                             attributes: [.font: NSFont.systemFont(ofSize: 11)]
                         )
                     ])

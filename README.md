@@ -22,7 +22,7 @@ server or browser session.
   Tesseract OCR when available.
 - Import Parquet or ZIP files and export a full ledger or individual tables.
 - Store records in encrypted Parquet snapshots and create backups.
-- Set System, Light, or Dark appearance from **Ledger → Settings…**; manage
+- Set System, Light, or Dark appearance from **OfflineLedger → Settings…**; manage
   profile security and data transfer from the in-app Settings page.
 
 ## Privacy and setup
@@ -41,7 +41,7 @@ troubleshooting. The app bundle is built locally and is not committed here.
 
 ## Version
 
-Native macOS app: **1.2.0 (build 20)**.
+Native macOS app: **1.2.3 (build 23)**.
 
 The app icon is in [`assets/ledger-app-icon.png`](assets/ledger-app-icon.png).
 For the repository's GitHub social preview, use

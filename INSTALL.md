@@ -26,21 +26,21 @@ Clone the repository and build into your user Applications folder:
 ```sh
 git clone https://github.com/prabhudattagrawal/OfflineLedger.git
 cd OfflineLedger
-LEDGER_DESTINATION="$HOME/Applications" ./build-app.sh
+./build-app.sh
 ```
 
-The script builds version 1.2.0 (build 20), prepares the private Python runtime,
+The script builds version 1.2.3 (build 23), prepares the private Python runtime,
 packages the icon and app resources, applies an ad-hoc signature, and verifies
 the resulting bundle at:
 
 ```text
-~/Applications/Ledger v1.2.app
+~/Applications/OfflineLedger.app
 ```
 
 Launch it with:
 
 ```sh
-open "$HOME/Applications/Ledger v1.2.app"
+open "$HOME/Applications/OfflineLedger.app"
 ```
 
 Because the app is locally built and ad-hoc signed rather than distributed by an

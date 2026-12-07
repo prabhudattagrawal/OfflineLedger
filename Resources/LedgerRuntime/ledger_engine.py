@@ -964,3 +964,143 @@ def set_profile_password(profile, current_password, new_password):
         write_profiles(profiles)
         return item
     raise ValueError("Profile not found.")
+
+
+def suggest_receipt_category(profile, merchant, description):
+    """Return the first matching eligible category; regex rules are skipped."""
+    merchant = str(merchant or "")
+    description = str(description or "")
+    if len(merchant) + len(description) > 4000:
+        raise ValueError("Category suggestion text is too long.")
+    text = (merchant + "\n" + description).casefold()
+    categories = {
+        item["id"]: item
+        for item in read_records(profile, "categories")
+        if item.get("type") == "expense" and not item.get("archived", False)
+    }
+    rules = [
+        rule for rule in read_records(profile, "categoryRules")
+        if rule.get("enabled") is True
+        and rule.get("categoryId") in categories
+        and rule.get("matchType") in {"contains", "startsWith"}
+    ]
+    rules.sort(key=lambda rule: (-int(rule.get("priority") or 0), str(rule["id"])))
+    for rule in rules:
+        pattern = str(rule.get("pattern") or "").casefold()
+        if not pattern:
+            continue
+        matched = (
+            pattern in text if rule["matchType"] == "contains"
+            else text.startswith(pattern)
+        )
+        if matched:
+            category = categories[rule["categoryId"]]
+            return {
+                "categoryID": category["id"],
+                "categoryName": category["name"],
+                "ruleID": rule["id"],
+            }
+    return {}
+
+
+def extract_receipt_fields(text):
+    """Extract conservative editable suggestions from in-memory OCR text."""
+    lines = [line.strip() for line in str(text or "").splitlines() if line.strip()]
+    if len(str(text or "")) > 100_000:
+        raise ValueError("Receipt OCR text is too long to analyze.")
+
+    merchant = next(
+        (
+            line for line in lines[:8]
+            if line.casefold() not in {"amazon.in"}
+            and not re.search(r"tax invoice|bill of supply|cash memo|original for recipient", line, re.I)
+            and not re.search(r"^(sold by|billing address|shipping address|order number|invoice number)\b", line, re.I)
+        ),
+        "",
+    )
+    if lines and lines[0].casefold() == "amazon.in":
+        merchant = "Amazon.in"
+
+    date_text = ""
+    for label in ("invoice\\s*date", "order\\s*date"):
+        match = re.search(
+            rf"\b{label}\b\s*[:#-]?\s*(\d{{1,4}}[./-]\d{{1,2}}[./-]\d{{2,4}})",
+            str(text or ""),
+            re.I,
+        )
+        if match:
+            raw_date = match.group(1)
+            for date_format in (
+                "%d.%m.%Y", "%d/%m/%Y", "%d-%m-%Y",
+                "%Y-%m-%d", "%Y/%m/%d",
+                "%d.%m.%y", "%d/%m/%y", "%d-%m-%y",
+            ):
+                try:
+                    date_text = datetime.strptime(raw_date, date_format).date().isoformat()
+                    break
+                except ValueError:
+                    continue
+            if date_text:
+                break
+
+    def amounts(line):
+        found = re.findall(
+            r"(?<!\d)(?:₹\s*)?(\d{1,3}(?:,\d{3})+|\d+)\.(\d{2})(?!\d)",
+            line,
+        )
+        return [float(whole.replace(",", "") + "." + fraction) for whole, fraction in found]
+
+    labeled_candidates = []
+    for index, line in enumerate(lines):
+        lower = line.casefold()
+        if re.search(r"\binvoice\s*value\b", lower):
+            priority = 4
+        elif re.search(r"\b(grand\s+total|amount\s+payable|net\s+payable)\b", lower):
+            priority = 3
+        elif re.search(r"\btotal\b", lower) and not re.search(r"\b(subtotal|tax\s+total)\b", lower):
+            priority = 2
+        else:
+            continue
+        candidates = amounts(line)
+        if not candidates and index + 1 < len(lines):
+            candidates = amounts(lines[index + 1])
+        if candidates:
+            labeled_candidates.append((priority, index, candidates[-1]))
+
+    if labeled_candidates:
+        total = max(labeled_candidates, key=lambda item: (item[0], item[1]))[2]
+    else:
+        all_candidates = [amount for line in lines for amount in amounts(line)]
+        total = all_candidates[-1] if all_candidates else None
+
+    description = ""
+    header_index = next(
+        (
+            index for index, line in enumerate(lines)
+            if re.search(r"\bdescription\b", line, re.I)
+            and not re.search(r"tax invoice|bill of supply", line, re.I)
+        ),
+        None,
+    )
+    if header_index is not None:
+        item_lines = []
+        for line in lines[header_index + 1:]:
+            if re.search(r"\b(total|amount in words|invoice value)\b", line, re.I):
+                break
+            if re.search(r"\b(hsn|gst registration|payment transaction|authorized signatory)\b", line, re.I):
+                continue
+            line = re.split(r"₹|\bINR\b", line, maxsplit=1, flags=re.I)[0]
+            line = re.sub(r"^\s*\d+\s+", "", line)
+            if line and not re.fullmatch(r"[\d\s.,%|/-]+", line):
+                item_lines.append(line)
+        description = " ".join(item_lines).strip()
+
+    return {
+        "merchant": merchant,
+        "description": description,
+        "amount": f"{total:.2f}" if total is not None else "",
+        "date": date_text,
+    }
+
+
+

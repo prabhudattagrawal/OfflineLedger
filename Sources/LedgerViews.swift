@@ -437,19 +437,10 @@ private struct SignInView: View {
     @State private var fullName = ""
     @State private var username = ""
     @State private var password = ""
-    private let markSize: CGFloat = 70.8
-    private let markPlate: CGFloat = 70.8
 
     var body: some View {
-        VStack(spacing: 22) {
-            Image("LedgerMark")
-                .renderingMode(.template)
-                .resizable()
-                .scaledToFit()
-                .foregroundStyle(.tint)
-                .frame(width: markSize, height: markSize)
-                .frame(width: markPlate, height: markPlate)
-                .background(.tint.opacity(0.1), in: RoundedRectangle(cornerRadius: 22))
+        VStack(spacing: 16) {
+            Spacer(minLength: 0)
             VStack(spacing: 7) {
                 Text(createMode ? "Create your profile" : "Welcome to Ledger")
                     .font(.largeTitle.weight(.bold))
@@ -487,20 +478,22 @@ private struct SignInView: View {
                 }
             }
             .formStyle(.grouped)
-            .frame(maxWidth: 390)
+            .frame(maxWidth: 390, maxHeight: 220)
             Button(createMode ? "I already have a profile" : "Create a profile") {
                 createMode.toggle()
                 password = ""
             }
             .buttonStyle(.plain)
             .foregroundStyle(Color.ledgerAccent)
-            Text("Without a password, anyone who can reach the local server can sign in.")
+            Text("Without a password, anyone with access to this Mac can sign in.")
                 .font(.caption)
                 .foregroundStyle(.secondary)
                 .multilineTextAlignment(.center)
                 .frame(maxWidth: 360)
+            Spacer(minLength: 0)
         }
         .padding(32)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
     private func attempt() {
@@ -856,7 +849,7 @@ private struct ReceiptCaptureSheet: View {
             HStack {
                 VStack(alignment: .leading, spacing: 4) {
                     Text("Scan receipt").font(.title2.bold())
-                    Text("The first scan uses Apple Vision on this Mac. Retry rescans with Tesseract. The receipt file is not saved.")
+                    Text("The first scan uses Apple Vision. If it cannot find an amount, Ledger automatically retries with Tesseract when available. You can also retry manually. The receipt file is not saved.")
                         .font(.callout).foregroundStyle(.secondary)
                 }
                 Spacer()
@@ -1014,19 +1007,53 @@ private struct ReceiptCaptureSheet: View {
             let recognized = try await Task.detached(priority: .userInitiated) {
                 try ReceiptOCR.read(data: data, isPDF: isPDF, maximumPDFPages: pageLimit, engine: engine)
             }.value
-            extractedText = recognized.text
-            let parsedFields = await store.extractReceiptFields(from: recognized.text)
+            var parsedFields = await store.extractReceiptFields(from: recognized.text)
             applySuggestions(from: recognized.text, parsedFields: parsedFields)
-            let engineName = recognized.engines.joined(separator: " + ")
+            var recognizedText = ["\(recognized.engines.joined(separator: " + ")):\n\(recognized.text)"]
+            var enginesUsed = recognized.engines
+            var retryFailureMessage: String?
+
+            if engine == .vision,
+               amountText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+               ReceiptOCR.tesseractAvailable {
+                status = "Amount not detected with Apple Vision; retrying with Tesseract…"
+                do {
+                    let retry = try await Task.detached(priority: .userInitiated) {
+                        try ReceiptOCR.read(data: data, isPDF: isPDF, maximumPDFPages: pageLimit, engine: .tesseract)
+                    }.value
+                    let retryFields = await store.extractReceiptFields(from: retry.text)
+                    for key in ["merchant", "description", "amount", "date"] {
+                        let existing = parsedFields[key]?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+                        let fallback = retryFields[key]?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+                        if existing.isEmpty && !fallback.isEmpty {
+                            parsedFields[key] = fallback
+                        }
+                    }
+                    applySuggestions(
+                        from: recognized.text + "\n\n" + retry.text,
+                        parsedFields: parsedFields
+                    )
+                    recognizedText.append("Tesseract retry:\n\(retry.text)")
+                    enginesUsed.append(contentsOf: retry.engines)
+                } catch {
+                    retryFailureMessage = error.localizedDescription
+                }
+            }
+
+            extractedText = recognizedText.joined(separator: "\n\n")
+            let engineName = enginesUsed.joined(separator: " + ")
+            let amountMissing = amountText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            let amountNote = amountMissing ? "Amount was not detected; enter it manually. " : ""
+            let retryNote = retryFailureMessage.map { "Automatic Tesseract retry failed: \($0). " } ?? ""
             if let suggestion = await store.suggestCategory(
                 merchant: merchant,
                 description: description
             ), categoryID == categoryBeforeSuggestion,
                categories.contains(where: { string($0["id"]) == suggestion }) {
                 categoryID = suggestion
-                status = "Review and correct every field. Recognized with \(engineName) on this Mac; a category rule suggested a category. The source file was not retained."
+                status = "\(retryNote)\(amountNote)Review and correct every field. Recognized with \(engineName) on this Mac; a category rule suggested a category. The source file was not retained."
             } else {
-                status = "Review and correct every field before saving. Recognized with \(engineName) on this Mac. The source file was not retained."
+                status = "\(retryNote)\(amountNote)Review and correct every field before saving. Recognized with \(engineName) on this Mac. The source file was not retained."
             }
         } catch {
             status = error.localizedDescription
