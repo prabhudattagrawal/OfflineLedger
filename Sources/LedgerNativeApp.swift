@@ -28,7 +28,7 @@ struct LedgerNativeApp: App {
                         .applicationVersion: "1.2.3",
                         .applicationIcon: NSImage(named: "AppIcon")!,
                         .credits: NSAttributedString(
-                            string: "Ledger – Personal Finance Tracker\n\nVersion 1.2.3 (Build 23)\n\nDeveloper: Prabhudatt Agrawal\nCompany: Malhuwan Solutions\nAI Agent: OpenAI GPT-6 Luna\n\n© 2026 Malhuwan Solutions. All rights reserved.\n\nLocal-first privacy: all data stays on this Mac.",
+                            string: "Ledger – Personal Finance Tracker\n\nVersion 1.2.3 (Build 23)\n\nDeveloper: Prabhudatt Agrawal\nAI Agent: OpenAI GPT-6 Luna\n\n© 2026 Malhuwan Solutions. All rights reserved.\n\nLocal-first privacy: all data stays on this Mac.",
                             attributes: [.font: NSFont.systemFont(ofSize: 11)]
                         )
                     ])
