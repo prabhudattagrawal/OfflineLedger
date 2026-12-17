@@ -6,6 +6,7 @@ import PDFKit
 import SwiftUI
 import UniformTypeIdentifiers
 import Vision
+import FoundationModels
 
 extension Color {
     static let ledgerAccent = Color(nsColor: NSColor(name: nil) { appearance in
@@ -154,7 +155,7 @@ struct LedgerRootView: View {
         .groupBoxStyle(LedgerCardStyle())
         .tint(.ledgerAccent)
         .onAppear { resizeWindow(signedIn: store.signedIn) }
-        .onChange(of: store.signedIn) { signedIn in resizeWindow(signedIn: signedIn) }
+        .onChange(of: store.signedIn) { _, signedIn in resizeWindow(signedIn: signedIn) }
         .environment(\.navigateLedgerPage) { page in selection = page }
     }
 
@@ -837,7 +838,7 @@ private struct ReceiptCaptureSheet: View {
         !isRecognizing &&
         !merchant.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty &&
         !description.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty &&
-        isISODate(receiptDate) &&
+        ReceiptFieldParser.isISODate(receiptDate) &&
         (parsedAmount ?? 0).isFinite && (parsedAmount ?? 0) > 0 &&
         accounts.contains { string($0["id"]) == accountID } &&
         categories.contains { string($0["id"]) == categoryID } &&
@@ -849,7 +850,7 @@ private struct ReceiptCaptureSheet: View {
             HStack {
                 VStack(alignment: .leading, spacing: 4) {
                     Text("Scan receipt").font(.title2.bold())
-                    Text("The first scan uses Apple Vision. If it cannot find an amount, Ledger automatically retries with Tesseract when available. You can also retry manually. The receipt file is not saved.")
+                    Text("The first scan uses Apple Vision document reading. You can retry manually with Tesseract if needed. If a field is still missing, Ledger tries Apple Foundation Models on this Mac when available. Review every field; the receipt file is not saved.")
                         .font(.callout).foregroundStyle(.secondary)
                 }
                 Spacer()
@@ -1005,55 +1006,32 @@ private struct ReceiptCaptureSheet: View {
             : "Rescanning the same file with Tesseract in memory…"
         do {
             let recognized = try await Task.detached(priority: .userInitiated) {
-                try ReceiptOCR.read(data: data, isPDF: isPDF, maximumPDFPages: pageLimit, engine: engine)
+                try await ReceiptOCR.read(data: data, isPDF: isPDF, maximumPDFPages: pageLimit, engine: engine)
             }.value
-            var parsedFields = await store.extractReceiptFields(from: recognized.text)
-            applySuggestions(from: recognized.text, parsedFields: parsedFields)
-            var recognizedText = ["\(recognized.engines.joined(separator: " + ")):\n\(recognized.text)"]
-            var enginesUsed = recognized.engines
-            var retryFailureMessage: String?
+            let parsedFields = await store.extractReceiptFields(from: recognized.text)
+            applySuggestions(from: recognized.text, parsedFields: parsedFields, hints: recognized.hints)
+            let recognizedText = ["\(recognized.engines.joined(separator: " + ")):\n\(recognized.text)"]
+            let enginesUsed = recognized.engines
 
-            if engine == .vision,
-               amountText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
-               ReceiptOCR.tesseractAvailable {
-                status = "Amount not detected with Apple Vision; retrying with Tesseract…"
-                do {
-                    let retry = try await Task.detached(priority: .userInitiated) {
-                        try ReceiptOCR.read(data: data, isPDF: isPDF, maximumPDFPages: pageLimit, engine: .tesseract)
-                    }.value
-                    let retryFields = await store.extractReceiptFields(from: retry.text)
-                    for key in ["merchant", "description", "amount", "date"] {
-                        let existing = parsedFields[key]?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-                        let fallback = retryFields[key]?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-                        if existing.isEmpty && !fallback.isEmpty {
-                            parsedFields[key] = fallback
-                        }
-                    }
-                    applySuggestions(
-                        from: recognized.text + "\n\n" + retry.text,
-                        parsedFields: parsedFields
-                    )
-                    recognizedText.append("Tesseract retry:\n\(retry.text)")
-                    enginesUsed.append(contentsOf: retry.engines)
-                } catch {
-                    retryFailureMessage = error.localizedDescription
-                }
-            }
+            let aiOutcome = await applyFoundationModelSuggestions(
+                to: recognizedText.joined(separator: "\n\n")
+            )
+            let finalEngines = enginesUsed + (aiOutcome.engineLabel.map { [$0] } ?? [])
 
             extractedText = recognizedText.joined(separator: "\n\n")
-            let engineName = enginesUsed.joined(separator: " + ")
+            let engineName = finalEngines.joined(separator: " + ")
             let amountMissing = amountText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
             let amountNote = amountMissing ? "Amount was not detected; enter it manually. " : ""
-            let retryNote = retryFailureMessage.map { "Automatic Tesseract retry failed: \($0). " } ?? ""
+            let aiNote = aiOutcome.note
             if let suggestion = await store.suggestCategory(
                 merchant: merchant,
                 description: description
             ), categoryID == categoryBeforeSuggestion,
                categories.contains(where: { string($0["id"]) == suggestion }) {
                 categoryID = suggestion
-                status = "\(retryNote)\(amountNote)Review and correct every field. Recognized with \(engineName) on this Mac; a category rule suggested a category. The source file was not retained."
+                status = "\(aiNote)\(amountNote)Review and correct every field. Recognized with \(engineName) on this Mac; a category rule suggested a category. The source file was not retained."
             } else {
-                status = "\(retryNote)\(amountNote)Review and correct every field before saving. Recognized with \(engineName) on this Mac. The source file was not retained."
+                status = "\(aiNote)\(amountNote)Review and correct every field before saving. Recognized with \(engineName) on this Mac. The source file was not retained."
             }
         } catch {
             status = error.localizedDescription
@@ -1061,106 +1039,60 @@ private struct ReceiptCaptureSheet: View {
         isRecognizing = false
     }
 
-    private func applySuggestions(from text: String, parsedFields: [String: String]) {
-        let lines = text.components(separatedBy: .newlines)
-            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
-            .filter { !$0.isEmpty }
-        merchant = parsedFields["merchant"].flatMap { $0.isEmpty ? nil : $0 } ?? lines.first ?? ""
+    private struct AIOutcome {
+        let engineLabel: String?
+        let note: String
+    }
 
-        let normalized = text.uppercased()
-        containsNonINRCurrency = normalized.contains("USD") || normalized.contains("EUR")
-            || normalized.contains("GBP") || text.contains("$") || text.contains("€") || text.contains("£")
-        assumesINR = !containsNonINRCurrency
-            && !normalized.contains("INR")
-            && !text.contains("₹")
-            && !normalized.contains("RS.")
-            && !normalized.contains("RS ")
-
-        let labeledDate = firstCapture(
-            pattern: #"(?i)\binvoice\s*date\b\s*[:#-]?\s*(\d{1,4}[./-]\d{1,2}[./-]\d{2,4})"#,
-            in: text
-        ) ?? firstCapture(
-            pattern: #"(?i)\border\s*date\b\s*[:#-]?\s*(\d{1,4}[./-]\d{1,2}[./-]\d{2,4})"#,
-            in: text
+    private func applyFoundationModelSuggestions(to text: String) async -> AIOutcome {
+        var current = ReceiptFieldValues()
+        current.merchant = merchant
+        current.description = description
+        current.amount = amountText
+        current.date = receiptDate
+        current.containsNonINRCurrency = containsNonINRCurrency
+        current.assumesINR = assumesINR
+        guard ReceiptFieldParser.needsAIFields(current) else {
+            return AIOutcome(engineLabel: nil, note: "")
+        }
+        guard ReceiptAI.isAvailable else {
+            return AIOutcome(engineLabel: nil, note: "Apple Foundation Models is unavailable on this Mac. ")
+        }
+        status = "Refining receipt fields with Apple Foundation Models on this Mac…"
+        let fields = await ReceiptAI.extractFields(from: text)
+        guard !fields.isEmpty else {
+            return AIOutcome(engineLabel: nil, note: "Apple Foundation Models could not extract additional fields. ")
+        }
+        applyAIFields(fields)
+        return AIOutcome(
+            engineLabel: "Apple Foundation Models",
+            note: "Apple Foundation Models suggested missing fields; verify them. "
         )
-        if let suggestedDate = parsedFields["date"], isISODate(suggestedDate) {
-            receiptDate = suggestedDate
-        } else if let dateMatch = labeledDate, let parsed = parseReceiptDate(dateMatch) {
-            receiptDate = parsed
-        } else {
-            receiptDate = ""
-        }
-
-        if let suggestedAmount = parsedFields["amount"],
-           Double(suggestedAmount.replacingOccurrences(of: ",", with: "")) != nil {
-            amountText = suggestedAmount
-        } else {
-            let amounts = lines.flatMap {
-                allMatches(pattern: #"\d[\d,]*\.\d{2}"#, in: $0)
-                    .compactMap { Double($0.replacingOccurrences(of: ",", with: "")) }
-            }
-            if let amount = amounts.last, amount > 0 {
-                amountText = String(format: "%.2f", amount)
-            } else {
-                amountText = ""
-            }
-        }
-        if let suggestedDescription = parsedFields["description"], !suggestedDescription.isEmpty {
-            description = suggestedDescription
-        } else {
-            let detailLines = lines.filter {
-                let lower = $0.lowercased()
-                return !lower.contains("tax invoice") && !lower.contains("bill of supply")
-                    && !lower.contains("cash memo") && !lower.contains("total")
-                    && !lower.contains("amount due") && !lower.contains("invoice date")
-                    && !lower.contains("order date") && !$0.localizedCaseInsensitiveContains("sold by")
-            }
-            description = detailLines.first(where: { $0 != merchant }) ?? ""
-        }
     }
 
-    private func parseReceiptDate(_ value: String) -> String? {
-        for format in ["yyyy-MM-dd", "yyyy/MM/dd", "dd/MM/yyyy", "dd-MM-yyyy", "dd.MM.yyyy",
-                       "MM/dd/yyyy", "dd/MM/yy", "dd-MM-yy", "dd.MM.yy", "MM/dd/yy"] {
-            let formatter = DateFormatter()
-            formatter.locale = Locale(identifier: "en_IN")
-            formatter.timeZone = TimeZone(secondsFromGMT: 0)
-            formatter.dateFormat = format
-            formatter.isLenient = false
-            if let date = formatter.date(from: value) { return dateString(date) }
-        }
-        return nil
+    private func applyAIFields(_ fields: [String: String]) {
+        var values = ReceiptFieldValues()
+        values.merchant = merchant
+        values.description = description
+        values.amount = amountText
+        values.date = receiptDate
+        values.containsNonINRCurrency = containsNonINRCurrency
+        values.assumesINR = assumesINR
+        ReceiptFieldParser.mergeAIFields(fields, into: &values)
+        merchant = values.merchant
+        description = values.description
+        amountText = values.amount
+        receiptDate = values.date
     }
 
-    private func isISODate(_ value: String) -> Bool {
-        let formatter = DateFormatter()
-        formatter.locale = Locale(identifier: "en_US_POSIX")
-        formatter.timeZone = TimeZone(secondsFromGMT: 0)
-        formatter.dateFormat = "yyyy-MM-dd"
-        formatter.isLenient = false
-        guard let date = formatter.date(from: value) else { return false }
-        return formatter.string(from: date) == value
-    }
-
-    private func firstMatch(pattern: String, in text: String) -> String? {
-        guard let regex = try? NSRegularExpression(pattern: pattern),
-              let match = regex.firstMatch(in: text, range: NSRange(text.startIndex..., in: text)),
-              let range = Range(match.range, in: text) else { return nil }
-        return String(text[range])
-    }
-
-    private func firstCapture(pattern: String, in text: String) -> String? {
-        guard let regex = try? NSRegularExpression(pattern: pattern),
-              let match = regex.firstMatch(in: text, range: NSRange(text.startIndex..., in: text)),
-              match.numberOfRanges > 1,
-              let range = Range(match.range(at: 1), in: text) else { return nil }
-        return String(text[range])
-    }
-
-    private func allMatches(pattern: String, in text: String) -> [String] {
-        guard let regex = try? NSRegularExpression(pattern: pattern) else { return [] }
-        return regex.matches(in: text, range: NSRange(text.startIndex..., in: text))
-            .compactMap { Range($0.range, in: text).map { String(text[$0]) } }
+    private func applySuggestions(from text: String, parsedFields: [String: String], hints: ReceiptHints) {
+        let values = ReceiptFieldParser.applySuggestions(from: text, parsedFields: parsedFields, hints: hints)
+        merchant = values.merchant
+        description = values.description
+        amountText = values.amount
+        receiptDate = values.date
+        containsNonINRCurrency = values.containsNonINRCurrency
+        assumesINR = values.assumesINR
     }
 
     private func saveTransaction() async {
@@ -1206,173 +1138,6 @@ private struct ReceiptCaptureSheet: View {
             dismiss()
         } else {
             status = "The transaction was not confirmed as saved. Retry only after checking Activity."
-        }
-    }
-}
-
-private enum ReceiptCaptureError: LocalizedError {
-    case message(String)
-    var errorDescription: String? {
-        if case let .message(text) = self { return text }
-        return "Could not read this receipt."
-    }
-}
-
-private struct ReceiptRecognition {
-    let text: String
-    let engines: [String]
-}
-
-private enum ReceiptEngine {
-    case vision
-    case tesseract
-
-    var label: String {
-        switch self {
-        case .vision: return "Apple Vision"
-        case .tesseract: return "Tesseract"
-        }
-    }
-}
-
-private enum ReceiptOCR {
-    static var tesseractAvailable: Bool {
-        tesseractExecutable() != nil && tesseractDataDirectory() != nil
-    }
-
-    static func read(data: Data, isPDF: Bool, maximumPDFPages: Int,
-                     engine: ReceiptEngine) throws -> ReceiptRecognition {
-        if engine == .tesseract, !tesseractAvailable {
-            throw ReceiptCaptureError.message("Tesseract OCR is not available in this build.")
-        }
-        var pageText: [String] = []
-        if isPDF {
-            guard let document = PDFDocument(data: data), document.pageCount > 0 else {
-                throw ReceiptCaptureError.message("This PDF could not be opened.")
-            }
-            guard document.pageCount <= maximumPDFPages else {
-                throw ReceiptCaptureError.message("Receipt PDFs may contain at most 3 pages.")
-            }
-            for index in 0..<document.pageCount {
-                guard let page = document.page(at: index),
-                      let image = page.thumbnail(of: CGSize(width: 2200, height: 3000), for: .cropBox)
-                        .cgImage(forProposedRect: nil, context: nil, hints: nil) else {
-                    throw ReceiptCaptureError.message("A PDF page could not be rendered.")
-                }
-                pageText.append(try text(from: image, engine: engine))
-            }
-        } else {
-            guard let source = CGImageSourceCreateWithData(data as CFData, nil),
-                  CGImageSourceGetCount(source) > 0,
-                  let image = CGImageSourceCreateThumbnailAtIndex(source, 0, [
-                    kCGImageSourceCreateThumbnailFromImageAlways: true,
-                    kCGImageSourceCreateThumbnailWithTransform: true,
-                    kCGImageSourceThumbnailMaxPixelSize: 3000,
-                  ] as CFDictionary) else {
-                throw ReceiptCaptureError.message("This image format could not be opened.")
-            }
-            pageText.append(try text(from: image, engine: engine))
-        }
-        let result = pageText.joined(separator: "\n\n")
-        guard !result.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
-            throw ReceiptCaptureError.message("No readable text was found. Try retrying with Tesseract, another image, or enter the transaction manually.")
-        }
-        return ReceiptRecognition(text: result, engines: [engine.label])
-    }
-
-    private static func text(from image: CGImage, engine: ReceiptEngine) throws -> String {
-        switch engine {
-        case .vision:
-            return try visionText(from: image)
-        case .tesseract:
-            guard let text = tesseractText(from: image) else {
-                throw ReceiptCaptureError.message("Tesseract could not read this page.")
-            }
-            return text
-        }
-    }
-
-    private static func visionText(from image: CGImage) throws -> String {
-        let request = VNRecognizeTextRequest()
-        request.recognitionLevel = .accurate
-        request.usesLanguageCorrection = true
-        request.recognitionLanguages = ["en-US"]
-        try VNImageRequestHandler(cgImage: image).perform([request])
-        return (request.results ?? []).compactMap { $0.topCandidates(1).first?.string }
-            .joined(separator: "\n")
-    }
-
-    private static func tesseractText(from image: CGImage) -> String? {
-        guard let executable = tesseractExecutable(), let png = pngData(from: image) else {
-            return nil
-        }
-        let process = Process()
-        let input = Pipe()
-        let output = Pipe()
-        let errors = Pipe()
-        process.executableURL = executable
-        process.arguments = ["stdin", "stdout", "-l", "eng", "--psm", "3"]
-        var environment = ProcessInfo.processInfo.environment
-        if let tessdata = tesseractDataDirectory() {
-            environment["TESSDATA_PREFIX"] = tessdata.path
-        }
-        process.environment = environment
-        process.standardInput = input
-        process.standardOutput = output
-        process.standardError = errors
-        let timeout = DispatchSource.makeTimerSource(queue: DispatchQueue.global(qos: .userInitiated))
-        timeout.schedule(deadline: .now() + 25)
-        timeout.setEventHandler {
-            if process.isRunning { process.terminate() }
-        }
-        do {
-            try process.run()
-            timeout.resume()
-            input.fileHandleForWriting.write(png)
-            try? input.fileHandleForWriting.close()
-            let recognized = output.fileHandleForReading.readDataToEndOfFile()
-            _ = errors.fileHandleForReading.readDataToEndOfFile()
-            process.waitUntilExit()
-            timeout.cancel()
-            guard process.terminationStatus == 0,
-                  let text = String(data: recognized, encoding: .utf8) else { return nil }
-            return text
-        } catch {
-            timeout.cancel()
-            if process.isRunning { process.terminate() }
-            return nil
-        }
-    }
-
-    private static func pngData(from image: CGImage) -> Data? {
-        let data = NSMutableData()
-        guard let destination = CGImageDestinationCreateWithData(
-            data as CFMutableData, "public.png" as CFString, 1, nil
-        ) else { return nil }
-        CGImageDestinationAddImage(destination, image, nil)
-        guard CGImageDestinationFinalize(destination) else { return nil }
-        return data as Data
-    }
-
-    private static func tesseractExecutable() -> URL? {
-        var candidates: [URL] = []
-        if let resources = Bundle.main.resourceURL {
-            candidates.append(resources.appendingPathComponent("Tesseract/bin/tesseract"))
-        }
-        candidates.append(URL(fileURLWithPath: "/opt/homebrew/bin/tesseract"))
-        candidates.append(URL(fileURLWithPath: "/usr/local/bin/tesseract"))
-        return candidates.first { FileManager.default.isExecutableFile(atPath: $0.path) }
-    }
-
-    private static func tesseractDataDirectory() -> URL? {
-        var candidates: [URL] = []
-        if let resources = Bundle.main.resourceURL {
-            candidates.append(resources.appendingPathComponent("Tesseract/tessdata"))
-        }
-        candidates.append(URL(fileURLWithPath: "/opt/homebrew/share/tessdata"))
-        candidates.append(URL(fileURLWithPath: "/usr/local/share/tessdata"))
-        return candidates.first {
-            FileManager.default.fileExists(atPath: $0.appendingPathComponent("eng.traineddata").path)
         }
     }
 }

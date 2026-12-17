@@ -5,7 +5,7 @@ native macOS app bundle on your Mac.
 
 ## Requirements
 
-- macOS 13 or later.
+- macOS 26 or later.
 - Full Xcode installed, with its command-line tools selected:
   ```sh
   xcode-select -p
@@ -29,7 +29,7 @@ cd OfflineLedger
 ./build-app.sh
 ```
 
-The script builds version 1.2.3 (build 23), prepares the private Python runtime,
+The script builds version 1.3.0 (build 24), prepares the private Python runtime,
 packages the icon and app resources, applies an ad-hoc signature, and verifies
 the resulting bundle at:
 

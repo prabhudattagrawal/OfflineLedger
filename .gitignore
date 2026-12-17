@@ -30,3 +30,6 @@ Data/
 Backups/
 *.parquet
 *.zip
+
+# Local Obsidian project vault (never published)
+OfflineLedger-Vault/

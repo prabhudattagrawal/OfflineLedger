@@ -6,8 +6,19 @@ DESTINATION="${LEDGER_DESTINATION:-$HOME/Applications}"
 APP="$DESTINATION/OfflineLedger.app"
 PRODUCT="$ROOT/build/DerivedData/Build/Products/Release/Ledger.app"
 RUNTIME="$ROOT/Resources/LedgerRuntime"
+VERSION_FILE="$ROOT/VERSION"
 if [ ! -f "$RUNTIME/server.py" ] || [ ! -f "$RUNTIME/ledger_engine.py" ] || [ ! -f "$RUNTIME/requirements.txt" ]; then
   echo "Repository Ledger runtime is missing: $RUNTIME" >&2
+  exit 1
+fi
+if [ ! -f "$VERSION_FILE" ]; then
+  echo "Repository VERSION file is missing: $VERSION_FILE" >&2
+  exit 1
+fi
+APP_VERSION="$(sed -n '1p' "$VERSION_FILE" | tr -d '[:space:]')"
+APP_BUILD="$(sed -n '2p' "$VERSION_FILE" | tr -d '[:space:]')"
+if [ -z "$APP_VERSION" ] || [ -z "$APP_BUILD" ]; then
+  echo "VERSION must contain the marketing version on line 1 and build number on line 2." >&2
   exit 1
 fi
 
@@ -49,7 +60,7 @@ fi
 if command -v tesseract >/dev/null 2>&1 && command -v dylibbundler >/dev/null 2>&1; then
   /bin/bash "$ROOT/bundle-tesseract.sh" "$APP"
 else
-  echo "warning: tesseract or dylibbundler is missing; the packaged app will use Apple Vision OCR only." >&2
+  echo "warning: tesseract or dylibbundler is missing; Tesseract will not be bundled, so only Apple Vision OCR will be available and Retry with Tesseract will be disabled." >&2
   echo "warning: install them with: brew install tesseract dylibbundler" >&2
 fi
 
@@ -65,7 +76,7 @@ done
 /usr/bin/xcrun actool \
   --compile "$ROOT/build/AssetCatalog" \
   --platform macosx \
-  --minimum-deployment-target 13.0 \
+  --minimum-deployment-target 26.0 \
   --app-icon AppIcon \
   --output-partial-info-plist "$ROOT/build/AssetCatalog/PartialInfo.plist" \
   "$ROOT/Assets.xcassets"
@@ -77,8 +88,8 @@ done
 /usr/libexec/PlistBuddy -c "Set :CFBundleName OfflineLedger" "$APP/Contents/Info.plist"
 /usr/libexec/PlistBuddy -c "Set :CFBundleDisplayName OfflineLedger" "$APP/Contents/Info.plist"
 /usr/libexec/PlistBuddy -c "Set :CFBundleIdentifier com.malhuwan.offlineledger" "$APP/Contents/Info.plist"
-/usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString 1.2.3" "$APP/Contents/Info.plist"
-/usr/libexec/PlistBuddy -c "Set :CFBundleVersion 23" "$APP/Contents/Info.plist"
+/usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString $APP_VERSION" "$APP/Contents/Info.plist"
+/usr/libexec/PlistBuddy -c "Set :CFBundleVersion $APP_BUILD" "$APP/Contents/Info.plist"
 /usr/libexec/PlistBuddy -c "Set :CFBundleIconFile AppIcon" "$APP/Contents/Info.plist"
 
 /usr/bin/codesign --force --deep --sign - "$APP"

@@ -2,6 +2,30 @@
 
 All notable changes to OfflineLedger are documented here.
 
+## [1.3.0] - 2026-12-17
+
+### Added
+
+- Receipt scanning with Apple Vision `RecognizeDocumentsRequest`, plus optional
+  Apple Foundation Models suggestions for missing fields only; OCR values are
+  never overwritten.
+- Vision detected money amounts, dates, currencies, paragraphs, and table totals
+  feed receipt field suggestions.
+- Text-based PDF receipts use their embedded text layer before OCR.
+- Receipt OCR and AI helpers in `Sources/ReceiptSupport.swift`; edge-case tests
+  in `Tests/receipt_edge_tests.swift`.
+
+### Changed
+
+- Minimum macOS raised to 26.0; removed the legacy `VNRecognizeTextRequest`
+  fallback and availability guards.
+- Tesseract is manual retry only; removed automatic retry when Vision misses an
+  amount.
+- About menu item and panel now show `OfflineLedger` and read version/build from
+  the bundle.
+- `VERSION` stores the marketing version and build number used by
+  `build-app.sh`; its warning text reflects the manual Tesseract fallback.
+
 ## [1.0.0] - 2026-09-06
 
 Initial public baseline.

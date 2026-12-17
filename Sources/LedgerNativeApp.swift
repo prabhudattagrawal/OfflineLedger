@@ -22,13 +22,13 @@ struct LedgerNativeApp: App {
         .commands {
             CommandGroup(replacing: .newItem) {}
             CommandGroup(replacing: .appInfo) {
-                Button("About Ledger") {
+                Button("About OfflineLedger") {
                     NSApplication.shared.orderFrontStandardAboutPanel(options: [
-                        .applicationName: "Ledger",
-                        .applicationVersion: "1.2.3",
+                        .applicationName: "OfflineLedger",
+                        .applicationVersion: appVersion,
                         .applicationIcon: NSImage(named: "AppIcon")!,
                         .credits: NSAttributedString(
-                            string: "OfflineLedger – Personal Finance\n\nVersion 1.2.3 (Build 23)\n\nDeveloper: Prabhudatt Agrawal\nAI Agent: OpenAI GPT-6 Luna\nCode Reviewer: DeepSeek V4.1 Flash Free\n\nLocal-first privacy: all data stays on this Mac.",
+                            string: "OfflineLedger – Personal Finance\n\nVersion \(appVersion) (Build \(appBuild))\n\nDeveloper: Prabhudatt Agrawal\nAI Agent: OpenAI GPT-6 Luna\nCode Reviewer: DeepSeek V4.1 Flash Free\n\nLocal-first privacy: all data stays on this Mac.",
                             attributes: [.font: NSFont.systemFont(ofSize: 11)]
                         )
                     ])
@@ -53,6 +53,14 @@ struct LedgerNativeApp: App {
         case "dark": .dark
         default: nil
         }
+    }
+
+    private var appVersion: String {
+        Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "1.3.0"
+    }
+
+    private var appBuild: String {
+        Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "24"
     }
 }
 

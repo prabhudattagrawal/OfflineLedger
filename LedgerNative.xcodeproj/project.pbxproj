@@ -10,6 +10,7 @@
 		A10000000000000000000001 /* LedgerNativeApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000002 /* LedgerNativeApp.swift */; };
 		A10000000000000000000014 /* LedgerStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000015 /* LedgerStore.swift */; };
 		A10000000000000000000016 /* LedgerViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000017 /* LedgerViews.swift */; };
+		A10000000000000000000018 /* ReceiptSupport.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000019 /* ReceiptSupport.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
@@ -18,6 +19,7 @@
 		A10000000000000000000004 /* Ledger.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = Ledger.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		A10000000000000000000015 /* LedgerStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Sources/LedgerStore.swift; sourceTree = "<group>"; };
 		A10000000000000000000017 /* LedgerViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Sources/LedgerViews.swift; sourceTree = "<group>"; };
+		A10000000000000000000019 /* ReceiptSupport.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Sources/ReceiptSupport.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -37,6 +39,7 @@
 				A10000000000000000000002 /* LedgerNativeApp.swift */,
 				A10000000000000000000015 /* LedgerStore.swift */,
 				A10000000000000000000017 /* LedgerViews.swift */,
+				A10000000000000000000019 /* ReceiptSupport.swift */,
 				A10000000000000000000003 /* Info.plist */,
 				A10000000000000000000007 /* Products */,
 			);
@@ -120,6 +123,7 @@
 				A10000000000000000000001 /* LedgerNativeApp.swift in Sources */,
 				A10000000000000000000014 /* LedgerStore.swift in Sources */,
 				A10000000000000000000016 /* LedgerViews.swift in Sources */,
+				A10000000000000000000018 /* ReceiptSupport.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -129,7 +133,7 @@
 		A10000000000000000000010 /* Debug project settings */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
-				MACOSX_DEPLOYMENT_TARGET = 13.0;
+				MACOSX_DEPLOYMENT_TARGET = 26.0;
 				SDKROOT = macosx;
 				SWIFT_VERSION = 5.0;
 			};
@@ -138,7 +142,7 @@
 		A10000000000000000000011 /* Release project settings */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
-				MACOSX_DEPLOYMENT_TARGET = 13.0;
+				MACOSX_DEPLOYMENT_TARGET = 26.0;
 				SDKROOT = macosx;
 				SWIFT_VERSION = 5.0;
 			};
