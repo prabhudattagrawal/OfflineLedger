@@ -79,6 +79,7 @@ enum ReceiptOCR {
                 )
             }
             for index in 0..<document.pageCount {
+                #if os(macOS)
                 guard let page = document.page(at: index),
                       let image = page.thumbnail(of: CGSize(width: 2200, height: 3000), for: .cropBox)
                         .cgImage(forProposedRect: nil, context: nil, hints: nil) else {
@@ -91,6 +92,9 @@ enum ReceiptOCR {
                 } else {
                     pageText.append(try await text(from: image, engine: engine))
                 }
+                #else
+                throw ReceiptCaptureError.message("PDF page rendering not available on iOS.")
+                #endif
             }
         } else {
             guard let source = CGImageSourceCreateWithData(data as CFData, nil),
@@ -208,6 +212,7 @@ enum ReceiptOCR {
         return String(format: "%.2f", value)
     }
 
+    #if os(macOS)
     private static func tesseractText(from image: CGImage) -> String? {
         guard let executable = tesseractExecutable(), let png = pngData(from: image) else {
             return nil
@@ -249,6 +254,11 @@ enum ReceiptOCR {
             return nil
         }
     }
+    #else
+    private static func tesseractText(from image: CGImage) -> String? {
+        return nil // Tesseract not available on iOS
+    }
+    #endif
 
     private static func pngData(from image: CGImage) -> Data? {
         let data = NSMutableData()

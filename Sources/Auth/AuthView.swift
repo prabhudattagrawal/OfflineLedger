@@ -63,7 +63,7 @@ struct AuthView: View {
                 errorMessage = nil
             }
             .buttonStyle(.plain)
-            .foregroundStyle(Color.ledgerAccent)
+            .foregroundStyle(.blue)
 
             Text(createMode
                  ? "Without a password, anyone with access to this Mac can sign in, and the profile cannot be unlocked on other Macs."

@@ -1,4 +1,8 @@
+#if os(macOS)
 import AppKit
+#elseif os(iOS)
+import UIKit
+#endif
 import Darwin
 import Foundation
 import Combine
@@ -32,6 +36,7 @@ final class LedgerStore: ObservableObject {
 
     func startup() async {
         do {
+            #if os(macOS)
             let python = try Self.privateRuntime().python
             if !FileManager.default.isExecutableFile(atPath: python.path) {
                 let launcher = Bundle.main.resourceURL!.appendingPathComponent("setup-private-runtime.sh")
@@ -46,6 +51,7 @@ final class LedgerStore: ObservableObject {
                     throw LedgerError.message("Could not prepare Ledger’s private data engine. Check internet access and retry.")
                 }
             }
+            #endif
             _ = try Self.bridge(["action": "profiles"])
             _ = try? Self.bridge(["action": "maintenance"])
             status = "Sign in to Ledger"
@@ -246,11 +252,18 @@ final class LedgerStore: ObservableObject {
                   let data = Data(base64Encoded: encoded) else {
                 throw LedgerError.message("Ledger returned an invalid export.")
             }
+            #if os(macOS)
             let panel = NSSavePanel()
             panel.nameFieldStringValue = response["filename"] as? String ?? "ledger-export.zip"
             panel.allowedContentTypes = [.data, .zip]
             guard panel.runModal() == .OK, let url = panel.url else { return }
             try data.write(to: url, options: .atomic)
+            #else
+            // iOS: export to Files app - stub for now, save to Documents
+            let documentsDir = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
+            let url = documentsDir.appendingPathComponent(response["filename"] as? String ?? "ledger-export.zip")
+            try data.write(to: url, options: .atomic)
+            #endif
             status = "Export saved"
         } catch {
             errorMessage = error.localizedDescription
@@ -258,6 +271,7 @@ final class LedgerStore: ObservableObject {
     }
 
     func importFiles() async {
+        #if os(macOS)
         let panel = NSOpenPanel()
         panel.allowedContentTypes = [.data, .zip]
         panel.allowsMultipleSelection = true
@@ -277,6 +291,10 @@ final class LedgerStore: ObservableObject {
                 .joined(separator: ", ")
             status = "Imported \(imported)"
         }
+        #else
+        // iOS: import from Files app - stub for now
+        status = "Import not yet available on iOS"
+        #endif
     }
 
     func replaceTable(_ table: String, rows: [[String: Any]]) async {
@@ -309,6 +327,7 @@ final class LedgerStore: ObservableObject {
     }
 
     nonisolated private static func bridge(_ payload: [String: Any]) throws -> [String: Any] {
+        #if os(macOS)
         let runtimePaths = try privateRuntime()
         guard let resources = Bundle.main.resourceURL else {
             throw LedgerError.message("Ledger’s private data engine is missing. Reinstall the native app and open it again.")
@@ -377,6 +396,10 @@ final class LedgerStore: ObservableObject {
             timeout.cancel()
             throw LedgerError.message("Could not run Ledger’s private data engine: \(error.localizedDescription)")
         }
+        #else
+        // iOS: bridge not yet implemented - use CloudKit sync instead
+        throw LedgerError.message("iOS bridge not yet implemented.")
+        #endif
     }
 
     private func perform(_ message: String, operation: () async throws -> Void) async {

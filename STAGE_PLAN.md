@@ -126,6 +126,19 @@
 | M8 | 1.4.8 | Final integration testing on iPhone 17 Pro + Mac↔iPhone sync validation |
 | Final | 1.5.0 | Release commit |
 
+### iOS Platform Setup (pre-M6, before building for iPhone)
+
+Before M6 can build for iPhone, the following must be done:
+
+1. **Add iOS target** to `LedgerNative.xcodeproj` — new `PBXNativeTarget` with iOS 26 deployment target, same bundle ID `com.malhuwan.offlineledger`
+2. **Add iOS Info.plist** — `NSCameraUsageDescription`, `NSPhotoLibraryUsageDescription`, `UIRequiredDeviceCapabilities`
+3. **Add conditional compilation guards** — wrap platform-specific code:
+   - `ReceiptCameraView.swift` → `#if os(iOS)` only
+   - `LedgerNativeApp.swift` About panel → `#if os(macOS)` only
+   - Shared SwiftData/CloudKit/Auth → both platforms (no guard needed)
+4. **Add iOS app entry point** — separate `App` struct for iOS target using `UIApplication` lifecycle
+5. **Update `build-app.sh`** — build both macOS and iOS targets, sign both
+
 ### 1.4.1 — M1: SwiftData native storage + CryptoKit + shared bundle ID
 - SwiftData `@Model` classes for all tables (Transaction, Account, Category, CategoryRule, Budget, Emi, Investment, Recurring, Profile)
 - CryptoKit encryption layer: data key, AES-GCM envelope `LEDGER-ENC-1`, PBKDF2 (310k iterations) key wrapping
@@ -189,8 +202,10 @@
 | Encryption | CryptoKit (AES-GCM, PBKDF2 310k iterations) |
 | Storage format | SwiftData-native + encrypted local snapshots |
 | Migration | Start fresh (no Parquet import tool) |
-| Mac target | SwiftUI + SwiftData |
+| Mac target | SwiftUI + SwiftData, macOS 26 |
 | iPhone target | SwiftUI + SwiftData, iOS 26 |
+| App targets | Dual targets in one Xcode project, shared code with `#if os(macOS)` / `#if os(iOS)` guards |
+| Platform-specific code | Receipt camera (iOS only), About panel/AppKit (macOS only), shared SwiftData/CloudKit/Auth (both) |
 
 ---
 

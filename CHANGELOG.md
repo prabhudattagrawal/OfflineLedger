@@ -2,6 +2,19 @@
 
 All notable changes to OfflineLedger are documented here.
 
+## [1.4.6] - 2026-12-18: M6 — Foundation Models iOS field fill + iOS dual-target setup
+
+### Added
+
+- iOS dual-target setup in Xcode project: separate iOS target with shared bundle ID
+  `com.malhuwan.offlineledger`, iOS 26 deployment target, Info-iOS.plist
+- Conditional compilation (`#if os(macOS)` / `#if os(iOS)`) for platform-specific code:
+  - macOS-only: AppKit About panel, PDFKit text layer, Python bridge, Tesseract
+  - iOS-only: Camera receipt scan, Vision OCR
+  - Shared: SwiftData models, CryptoKit, CloudKit sync, Auth, CoreViews helpers
+- Foundation Models iOS field fill: on-device AI fills missing receipt fields
+  (merchant, date, amount, description); OCR values never overwritten.
+
 ## [1.4.5] - 2026-12-18: M5 — iOS receipt scan camera + Vision
 
 ### Added

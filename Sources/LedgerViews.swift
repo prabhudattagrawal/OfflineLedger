@@ -1,3 +1,4 @@
+#if os(macOS)
 import AppKit
 import Charts
 import CoreGraphics
@@ -2200,3 +2201,4 @@ private func money(_ value: Double) -> String {
     formatter.maximumFractionDigits = 2
     return formatter.string(from: NSNumber(value: value)) ?? "₹0.00"
 }
+#endif

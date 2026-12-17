@@ -1,6 +1,7 @@
 import SwiftUI
 import SwiftData
 
+#if os(macOS)
 @main
 struct LedgerNativeApp: App {
     @StateObject private var store = LedgerStore()
@@ -105,3 +106,4 @@ private struct AppPreferencesView: View {
         .frame(width: 460, height: 300)
     }
 }
+#endif

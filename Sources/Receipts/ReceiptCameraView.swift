@@ -152,7 +152,7 @@ final class ReceiptCameraViewModel: ObservableObject {
     func capturePhoto() async -> CGImage? {
         guard !isBusy,
               let output,
-              let connection = output.connection(for: .video),
+              let connection = output.connection(with: AVMediaType.video),
               connection.isEnabled else { return nil }
         isBusy = true
 
@@ -166,9 +166,9 @@ final class ReceiptCameraViewModel: ObservableObject {
         }
     }
 
-    private func recognizeReceipt(image: CGImage) async {
+    func recognizeReceipt(image: CGImage) async {
         defer { isBusy = false }
-        let request = VNRecognizeDocumentsRequest()
+        let request = VNRecognizeTextRequest()
         request.recognitionLevel = .accurate
         request.usesLanguageCorrection = true
 
@@ -177,13 +177,7 @@ final class ReceiptCameraViewModel: ObservableObject {
             try handler.perform([request])
             var lines: [String] = []
             for observation in request.results ?? [] {
-                for pageObservation in observation.pageObservations ?? [] {
-                    for block in pageObservation.blocks {
-                        for line in block.lines {
-                            lines.append(line.transcript)
-                        }
-                    }
-                }
+                lines.append(observation.topCandidates(1).first?.string ?? "")
             }
             recognizedText = lines.joined(separator: "\n")
         } catch {
@@ -192,16 +186,18 @@ final class ReceiptCameraViewModel: ObservableObject {
     }
 
     deinit {
-        stop()
+        Task { @MainActor in
+            stop()
+        }
     }
 }
 
 // MARK: - Photo capture delegate
 
 final class PhotoCaptureDelegate: NSObject, AVCapturePhotoCaptureDelegate {
-    private var continuation: ((CGImage) -> Void)?
+    private var continuation: ((CGImage?) -> Void)?
 
-    init(completion: @escaping (CGImage) -> Void) {
+    init(completion: @escaping (CGImage?) -> Void) {
         self.continuation = completion
     }
 
@@ -211,7 +207,7 @@ final class PhotoCaptureDelegate: NSObject, AVCapturePhotoCaptureDelegate {
         guard let imageData = photo.fileDataRepresentation(),
               let ciImage = CIImage(data: imageData),
               let cgImage = CIContext().createCGImage(ciImage, from: ciImage.extent) else {
-            continuation?(CGImage())
+            continuation?(nil)
             return
         }
         continuation?(cgImage)
