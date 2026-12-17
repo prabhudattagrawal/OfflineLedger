@@ -1,0 +1,247 @@
+import SwiftUI
+import AVFoundation
+import Vision
+
+// MARK: - Receipt camera capture view (iOS)
+
+struct ReceiptCameraView: View {
+    @State private var cameraViewModel = ReceiptCameraViewModel()
+    @State private var showingResult = false
+    @State private var recognizedText = ""
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        ZStack {
+            ReceiptCameraPreview(session: cameraViewModel.session)
+                .ignoresSafeArea()
+
+            VStack {
+                Spacer()
+
+                VStack(spacing: 12) {
+                    Text("Position receipt in frame")
+                        .font(.headline)
+                        .foregroundStyle(.white)
+                    Text("Tap to capture")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+                .padding()
+                .background(Color.black.opacity(0.6))
+                .cornerRadius(12)
+
+                Spacer().frame(height: 30)
+
+                Button {
+                    Task { await cameraViewModel.capturePhoto() }
+                } label: {
+                    RoundedRectangle(cornerRadius: 40)
+                        .fill(Color.white)
+                        .frame(width: 72, height: 72)
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 36)
+                                .stroke(Color.black, lineWidth: 4)
+                        )
+                }
+                .disabled(cameraViewModel.isBusy)
+
+                if cameraViewModel.isBusy {
+                    ProgressView()
+                        .scaleEffect(1.2)
+                }
+
+                Spacer().frame(height: 30)
+            }
+        }
+        .onAppear {
+            Task { await cameraViewModel.start() }
+        }
+        .onDisappear {
+            cameraViewModel.stop()
+        }
+        .sheet(isPresented: $showingResult) {
+            ReceiptResultView(text: recognizedText) { confirmed in
+                if confirmed {
+                    showingResult = false
+                    dismiss()
+                }
+            }
+        }
+        .onChange(of: cameraViewModel.recognizedText) { _, newValue in
+            if !newValue.isEmpty {
+                recognizedText = newValue
+                showingResult = true
+            }
+        }
+    }
+}
+
+// MARK: - Camera preview
+
+struct ReceiptCameraPreview: UIViewControllerRepresentable {
+    let session: AVCaptureSession
+
+    func makeUIViewController(context: Context) -> CameraPreviewViewController {
+        CameraPreviewViewController(session: session)
+    }
+
+    func updateUIViewController(_ viewController: CameraPreviewViewController, context: Context) {}
+}
+
+final class CameraPreviewViewController: UIViewController {
+    private let previewLayer = AVCaptureVideoPreviewLayer()
+
+    init(session: AVCaptureSession) {
+        super.init(nibName: nil, bundle: nil)
+        previewLayer.session = session
+        previewLayer.videoGravity = .resizeAspectFill
+    }
+
+    required init?(coder: NSCoder) { fatalError() }
+
+    override func viewDidLoad() {
+        super.viewDidLoad()
+        view.layer.addSublayer(previewLayer)
+    }
+
+    override func viewDidLayoutSubviews() {
+        super.viewDidLayoutSubviews()
+        previewLayer.frame = view.bounds
+    }
+}
+
+// MARK: - Camera view model
+
+@MainActor
+final class ReceiptCameraViewModel: ObservableObject {
+    let session = AVCaptureSession()
+    @Published var isBusy = false
+    @Published var recognizedText = ""
+
+    private var output: AVCapturePhotoOutput?
+    private var photoDelegate: PhotoCaptureDelegate?
+
+    func start() async {
+        guard session.inputs.isEmpty else { return }
+        session.beginConfiguration()
+
+        guard let device = AVCaptureDevice.default(.builtInWideAngleCamera, for: .video, position: .back),
+              let input = try? AVCaptureDeviceInput(device: device),
+              session.canAddInput(input) else {
+            return
+        }
+        session.addInput(input)
+
+        output = AVCapturePhotoOutput()
+        if let output, session.canAddOutput(output) {
+            session.addOutput(output)
+        }
+
+        session.commitConfiguration()
+
+        Task.detached(priority: .userInitiated) {
+            self.session.startRunning()
+        }
+    }
+
+    func stop() {
+        session.stopRunning()
+    }
+
+    func capturePhoto() async {
+        guard let output, let connection = output.connection(for: .video),
+              connection.isEnabled else { return }
+        isBusy = true
+
+        let delegate = PhotoCaptureDelegate { [weak self] image in
+            Task { @MainActor in
+                await self?.recognizeReceipt(image: image)
+                self?.isBusy = false
+            }
+        }
+        self.photoDelegate = delegate
+
+        let settings = AVCapturePhotoSettings()
+        output.capturePhoto(with: settings, delegate: delegate)
+    }
+
+    private func recognizeReceipt(image: CGImage) async {
+        let request = VNRecognizeDocumentsRequest()
+        request.recognitionLevel = .accurate
+        request.usesLanguageCorrection = true
+
+        let handler = VNImageRequestHandler(cgImage: image, options: [:])
+        do {
+            try handler.perform([request])
+            var lines: [String] = []
+            for observation in request.results ?? [] {
+                for pageObservation in observation.pageObservations ?? [] {
+                    for block in pageObservation.blocks {
+                        for line in block.lines {
+                            lines.append(line.transcript)
+                        }
+                    }
+                }
+            }
+            recognizedText = lines.joined(separator: "\n")
+        } catch {
+            recognizedText = "OCR failed: \(error.localizedDescription)"
+        }
+    }
+}
+
+// MARK: - Photo capture delegate
+
+final class PhotoCaptureDelegate: NSObject, AVCapturePhotoCaptureDelegate {
+    private var continuation: ((CGImage) -> Void)?
+
+    init(completion: @escaping (CGImage) -> Void) {
+        self.continuation = completion
+    }
+
+    func photoOutput(_ output: AVCapturePhotoOutput,
+                     didFinishProcessingPhoto photo: AVCapturePhoto,
+                     error: Error?) {
+        guard let imageData = photo.fileDataRepresentation(),
+              let image = CGImage(imageData: imageData as CFData, source: nil, options: nil) else {
+            continuation?(CGImage())
+            return
+        }
+        continuation?(image)
+    }
+}
+
+// MARK: - Receipt result view
+
+struct ReceiptResultView: View {
+    let text: String
+    let onConfirm: (Bool) -> Void
+    @State private var editedText: String
+
+    init(text: String, onConfirm: @escaping (Bool) -> Void) {
+        self.text = text
+        self.onConfirm = onConfirm
+        _editedText = State(initialValue: text)
+    }
+
+    var body: some View {
+        NavigationStack {
+            VStack {
+                TextEditor(text: $editedText)
+                    .font(.system(.body, design: .monospaced))
+                    .padding()
+                Spacer()
+            }
+            .navigationTitle("Recognized Text")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .navigationBarLeading) {
+                    Button("Cancel") { onConfirm(false) }
+                }
+                ToolbarItem(placement: .navigationBarTrailing) {
+                    Button("Confirm") { onConfirm(true) }
+                }
+            }
+        }
+    }
+}

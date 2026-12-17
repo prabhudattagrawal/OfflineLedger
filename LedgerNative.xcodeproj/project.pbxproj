@@ -22,6 +22,8 @@
 		A10000000000000000000037 /* AuthView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000036 /* AuthView.swift */; };
 		A10000000000000000000039 /* CoreViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000038 /* CoreViews.swift */; };
 		A10000000000000000000041 /* iOSViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000040 /* iOSViews.swift */; };
+		A10000000000000000000043 /* ReceiptCameraView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000042 /* ReceiptCameraView.swift */; };
+		A10000000000000000000046 /* Vision.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = A10000000000000000000044 /* Vision.framework */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
@@ -42,6 +44,8 @@
 		A10000000000000000000036 /* AuthView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Sources/Auth/AuthView.swift; sourceTree = "<group>"; };
 		A10000000000000000000038 /* CoreViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Sources/UI/CoreViews.swift; sourceTree = "<group>"; };
 		A10000000000000000000040 /* iOSViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Sources/UI/iOSViews.swift; sourceTree = "<group>"; };
+		A10000000000000000000042 /* ReceiptCameraView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Sources/Receipts/ReceiptCameraView.swift; sourceTree = "<group>"; };
+		A10000000000000000000044 /* Vision.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = Vision.framework; path = System/Library/Frameworks/Vision.framework; sourceTree = SDKROOT; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -53,6 +57,7 @@
 				A10000000000000000000026 /* SwiftData.framework in Frameworks */,
 				A10000000000000000000029 /* CloudKit.framework in Frameworks */,
 				A10000000000000000000033 /* Security.framework in Frameworks */,
+				A10000000000000000000046 /* Vision.framework in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

@@ -2,6 +2,17 @@
 
 All notable changes to OfflineLedger are documented here.
 
+## [1.4.5] - 2026-12-18: M5 — iOS receipt scan camera + Vision
+
+### Added
+
+- `ReceiptCameraView`: iOS camera capture via `AVCaptureSession` with
+  `AVCapturePhotoOutput` and `ReceiptCameraViewModel`.
+- Vision `RecognizeDocumentsRequest` (accurate level, language correction)
+  for on-device receipt OCR.
+- `ReceiptResultView`: confirm/edit recognized text before saving.
+- Vision framework linked in `LedgerNative.xcodeproj`.
+
 ## [1.4.4] - 2026-12-18: M4 — iOS SwiftUI core UI
 
 ### Added
