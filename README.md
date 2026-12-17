@@ -52,7 +52,7 @@ troubleshooting. The app bundle is built locally and is not committed here.
 
 ## Version
 
-Native macOS app: **1.3.0 (build 24)**.
+Native macOS app: **1.4.0 (build 24)**.
 
 The app icon is in [`assets/ledger-app-icon.png`](assets/ledger-app-icon.png).
 For the repository's GitHub social preview, use
