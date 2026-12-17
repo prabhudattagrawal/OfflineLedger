@@ -4,7 +4,7 @@ import Foundation
 // MARK: - Profile
 
 @Model
-final class ProfileModel {
+final class ProfileModel: LedgerProfile {
     @Attribute(.unique) var id: String
     var fullName: String
     var username: String
@@ -13,9 +13,10 @@ final class ProfileModel {
     var passwordHash: String
     var generation: UUID
     var updatedAt: Date
+    var syncUpdatedAt: Date
 
     init(id: String, fullName: String, username: String, usernameKey: String,
-         createdAt: String, passwordHash: String, generation: UUID = UUID(), updatedAt: Date = .now) {
+         createdAt: String, passwordHash: String, generation: UUID = UUID(), updatedAt: Date = .now, syncUpdatedAt: Date = .now) {
         self.id = id
         self.fullName = fullName
         self.username = username
@@ -24,13 +25,14 @@ final class ProfileModel {
         self.passwordHash = passwordHash
         self.generation = generation
         self.updatedAt = updatedAt
+        self.syncUpdatedAt = syncUpdatedAt
     }
 }
 
 // MARK: - Transaction
 
 @Model
-final class TransactionModel {
+final class TransactionModel: LedgerTransaction {
     @Attribute(.unique) var id: String
     var type: String
     var title: String
@@ -103,7 +105,7 @@ final class TransactionModel {
 // MARK: - Account
 
 @Model
-final class AccountModel {
+final class AccountModel: LedgerAccount {
     @Attribute(.unique) var id: String
     var name: String
     var type: String
@@ -136,7 +138,7 @@ final class AccountModel {
 // MARK: - Category
 
 @Model
-final class CategoryModel {
+final class CategoryModel: LedgerCategory {
     @Attribute(.unique) var id: String
     var name: String
     var type: String
@@ -160,7 +162,7 @@ final class CategoryModel {
 // MARK: - CategoryRule
 
 @Model
-final class CategoryRuleModel {
+final class CategoryRuleModel: LedgerCategoryRule {
     @Attribute(.unique) var id: String
     var pattern: String
     var matchType: String
@@ -187,7 +189,7 @@ final class CategoryRuleModel {
 // MARK: - Budget
 
 @Model
-final class BudgetModel {
+final class BudgetModel: LedgerBudget {
     @Attribute(.unique) var id: String
     var period: String
     var categoryId: String
@@ -214,7 +216,7 @@ final class BudgetModel {
 // MARK: - Emi
 
 @Model
-final class EmiModel {
+final class EmiModel: LedgerEmi {
     @Attribute(.unique) var id: String
     var name: String
     var lender: String
@@ -249,7 +251,7 @@ final class EmiModel {
 // MARK: - Investment
 
 @Model
-final class InvestmentModel {
+final class InvestmentModel: LedgerInvestment {
     @Attribute(.unique) var id: String
     var type: String
     var title: String
@@ -296,7 +298,7 @@ final class InvestmentModel {
 // MARK: - Recurring
 
 @Model
-final class RecurringModel {
+final class RecurringModel: LedgerRecurring {
     @Attribute(.unique) var id: String
     var title: String
     var type: String

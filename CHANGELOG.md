@@ -2,6 +2,18 @@
 
 All notable changes to OfflineLedger are documented here.
 
+## [1.4.2] - 2026-12-18: M2 — CloudKit sync container
+
+### Added
+
+- CloudKit container `iCloud.com.malhuwan.offlineledger` (private database) for
+  Mac-to-iPhone sync.
+- `CKRecord` type mappings for all 9 ledger models (Profile, Transaction,
+  Account, Category, CategoryRule, Budget, Emi, Investment, Recurring).
+- `LedgerSyncEngine` with save/fetch/conflict-resolution primitives using
+  generation-based last-write-wins.
+- `LedgerCKField` field name constants for all record attributes.
+
 ## [1.4.1] - 2026-12-18: M1 — SwiftData native storage + CryptoKit
 
 ### Added

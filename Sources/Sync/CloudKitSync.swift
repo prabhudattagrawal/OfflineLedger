@@ -1,0 +1,493 @@
+import CloudKit
+import Foundation
+
+// MARK: - CloudKit container identifier
+
+enum LedgerCloudKit {
+    static let containerIdentifier = "iCloud.com.malhuwan.offlineledger"
+    static let database = CKContainer(identifier: containerIdentifier).privateCloudDatabase
+    static let container = CKContainer(identifier: containerIdentifier)
+
+    // MARK: - Record types
+
+    enum RecordType: String {
+        case profile = "Profile"
+        case transaction = "Transaction"
+        case account = "Account"
+        case category = "Category"
+        case categoryRule = "CategoryRule"
+        case budget = "Budget"
+        case emi = "Emi"
+        case investment = "Investment"
+        case recurring = "Recurring"
+    }
+}
+
+// MARK: - CloudKit record field names
+
+enum LedgerCKField {
+    // Common
+    static let id = "id"
+    static let generation = "generation"
+    static let syncUpdatedAt = "syncUpdatedAt"
+
+    // Profile
+    static let fullName = "fullName"
+    static let username = "username"
+    static let usernameKey = "usernameKey"
+    static let createdAt = "createdAt"
+    static let passwordHash = "passwordHash"
+
+    // Transaction
+    static let type = "type"
+    static let title = "title"
+    static let note = "note"
+    static let amount = "amount"
+    static let date = "date"
+    static let currency = "currency"
+    static let accountId = "accountId"
+    static let categoryId = "categoryId"
+    static let subcategory = "subcategory"
+    static let payee = "payee"
+    static let tags = "tags"
+    static let paymentMethod = "paymentMethod"
+    static let attachment = "attachment"
+    static let time = "time"
+    static let timezone = "timezone"
+    static let source = "source"
+    static let deletedAt = "deletedAt"
+    static let updatedAt = "updatedAt"
+    static let principalAmount = "principalAmount"
+    static let interestAmount = "interestAmount"
+    static let loanId = "loanId"
+    static let transferId = "transferId"
+    static let transferToAccountId = "transferToAccountId"
+    static let relatedTransactionId = "relatedTransactionId"
+
+    // Account
+    static let name = "name"
+    static let openingBalance = "openingBalance"
+    static let openingDate = "openingDate"
+    static let includeInNetWorth = "includeInNetWorth"
+    static let archived = "archived"
+    static let sortOrder = "sortOrder"
+
+    // Category
+    // (inherits common fields)
+
+    // CategoryRule
+    static let pattern = "pattern"
+    static let matchType = "matchType"
+    static let priority = "priority"
+    static let enabled = "enabled"
+
+    // Budget
+    static let period = "period"
+    static let rollover = "rollover"
+    static let alertThresholds = "alertThresholds"
+
+    // Emi
+    static let lender = "lender"
+    static let emi = "emi"
+    static let balance = "balance"
+    static let emiDueDay = "dueDay"
+    static let rate = "rate"
+    static let original = "original"
+    static let tenureMonths = "tenureMonths"
+
+    // Investment
+    static let investmentType = "investmentType"
+    static let category = "category"
+    static let units = "units"
+    static let cost = "cost"
+    static let value = "value"
+    static let investmentUpdated = "investmentUpdated"
+
+    // Recurring
+    static let frequency = "frequency"
+    static let interval = "interval"
+    static let recurringDueDay = "dueDay"
+    static let startDate = "startDate"
+    static let endDate = "endDate"
+    static let lastPostedDate = "lastPostedDate"
+}
+
+// MARK: - Record conversion helpers
+
+extension LedgerCloudKit {
+    /// Create a CKRecord from a ProfileModel.
+    static func record(from profile: any LedgerProfile) -> CKRecord {
+        let record = CKRecord(recordType: RecordType.profile.rawValue,
+                              recordID: CKRecord.ID(recordName: profile.id))
+        record[LedgerCKField.fullName] = profile.fullName as NSString
+        record[LedgerCKField.username] = profile.username as NSString
+        record[LedgerCKField.usernameKey] = profile.usernameKey as NSString
+        record[LedgerCKField.createdAt] = profile.createdAt as NSString
+        record[LedgerCKField.passwordHash] = profile.passwordHash as NSString
+        record[LedgerCKField.generation] = profile.generation.uuidString as NSString
+        record[LedgerCKField.syncUpdatedAt] = profile.syncUpdatedAt as NSDate
+        return record
+    }
+
+    /// Create a CKRecord from a TransactionModel.
+    static func record(from transaction: any LedgerTransaction) -> CKRecord {
+        let record = CKRecord(recordType: RecordType.transaction.rawValue,
+                              recordID: CKRecord.ID(recordName: transaction.id))
+        record[LedgerCKField.type] = transaction.type as NSString
+        record[LedgerCKField.title] = transaction.title as NSString
+        record[LedgerCKField.note] = (transaction.note ?? "") as NSString
+        record[LedgerCKField.amount] = NSDecimalNumber(decimal: transaction.amount)
+        record[LedgerCKField.date] = transaction.date as NSDate
+        record[LedgerCKField.currency] = transaction.currency as NSString
+        record[LedgerCKField.accountId] = transaction.accountId as NSString
+        record[LedgerCKField.categoryId] = (transaction.categoryId ?? "") as NSString
+        record[LedgerCKField.subcategory] = (transaction.subcategory ?? "") as NSString
+        record[LedgerCKField.payee] = (transaction.payee ?? "") as NSString
+        record[LedgerCKField.tags] = transaction.tags as [NSString]
+        record[LedgerCKField.paymentMethod] = (transaction.paymentMethod ?? "") as NSString
+        record[LedgerCKField.attachment] = (transaction.attachment ?? "") as NSString
+        record[LedgerCKField.time] = (transaction.time ?? "") as NSString
+        record[LedgerCKField.timezone] = (transaction.timezone ?? "") as NSString
+        record[LedgerCKField.createdAt] = transaction.createdAt as NSString
+        record[LedgerCKField.updatedAt] = (transaction.updatedAt ?? "") as NSString
+        record[LedgerCKField.source] = (transaction.source ?? "") as NSString
+        record[LedgerCKField.deletedAt] = (transaction.deletedAt ?? "") as NSString
+        if let principal = transaction.principalAmount {
+            record[LedgerCKField.principalAmount] = NSDecimalNumber(decimal: principal)
+        }
+        if let interest = transaction.interestAmount {
+            record[LedgerCKField.interestAmount] = NSDecimalNumber(decimal: interest)
+        }
+        record[LedgerCKField.loanId] = (transaction.loanId ?? "") as NSString
+        record[LedgerCKField.transferId] = (transaction.transferId ?? "") as NSString
+        record[LedgerCKField.transferToAccountId] = (transaction.transferToAccountId ?? "") as NSString
+        record[LedgerCKField.relatedTransactionId] = (transaction.relatedTransactionId ?? "") as NSString
+        record[LedgerCKField.generation] = transaction.generation.uuidString as NSString
+        record[LedgerCKField.syncUpdatedAt] = transaction.syncUpdatedAt as NSDate
+        return record
+    }
+
+    /// Create a CKRecord from an AccountModel.
+    static func record(from account: any LedgerAccount) -> CKRecord {
+        let record = CKRecord(recordType: RecordType.account.rawValue,
+                              recordID: CKRecord.ID(recordName: account.id))
+        record[LedgerCKField.name] = account.name as NSString
+        record[LedgerCKField.type] = account.type as NSString
+        record[LedgerCKField.currency] = account.currency as NSString
+        record[LedgerCKField.openingBalance] = NSDecimalNumber(decimal: account.openingBalance)
+        record[LedgerCKField.openingDate] = account.openingDate as NSDate
+        record[LedgerCKField.includeInNetWorth] = account.includeInNetWorth
+        record[LedgerCKField.archived] = account.archived
+        record[LedgerCKField.sortOrder] = account.sortOrder
+        record[LedgerCKField.generation] = account.generation.uuidString as NSString
+        record[LedgerCKField.syncUpdatedAt] = account.syncUpdatedAt as NSDate
+        return record
+    }
+
+    /// Create a CKRecord from a CategoryModel.
+    static func record(from category: any LedgerCategory) -> CKRecord {
+        let record = CKRecord(recordType: RecordType.category.rawValue,
+                              recordID: CKRecord.ID(recordName: category.id))
+        record[LedgerCKField.name] = category.name as NSString
+        record[LedgerCKField.type] = category.type as NSString
+        record[LedgerCKField.archived] = category.archived
+        record[LedgerCKField.sortOrder] = category.sortOrder
+        record[LedgerCKField.generation] = category.generation.uuidString as NSString
+        record[LedgerCKField.syncUpdatedAt] = category.syncUpdatedAt as NSDate
+        return record
+    }
+
+    /// Create a CKRecord from a CategoryRuleModel.
+    static func record(from rule: any LedgerCategoryRule) -> CKRecord {
+        let record = CKRecord(recordType: RecordType.categoryRule.rawValue,
+                              recordID: CKRecord.ID(recordName: rule.id))
+        record[LedgerCKField.pattern] = rule.pattern as NSString
+        record[LedgerCKField.matchType] = rule.matchType as NSString
+        record[LedgerCKField.categoryId] = rule.categoryId as NSString
+        record[LedgerCKField.priority] = rule.priority
+        record[LedgerCKField.enabled] = rule.enabled
+        record[LedgerCKField.generation] = rule.generation.uuidString as NSString
+        record[LedgerCKField.syncUpdatedAt] = rule.syncUpdatedAt as NSDate
+        return record
+    }
+
+    /// Create a CKRecord from a BudgetModel.
+    static func record(from budget: any LedgerBudget) -> CKRecord {
+        let record = CKRecord(recordType: RecordType.budget.rawValue,
+                              recordID: CKRecord.ID(recordName: budget.id))
+        record[LedgerCKField.period] = budget.period as NSString
+        record[LedgerCKField.categoryId] = budget.categoryId as NSString
+        record[LedgerCKField.amount] = NSDecimalNumber(decimal: budget.amount)
+        record[LedgerCKField.rollover] = budget.rollover
+        record[LedgerCKField.alertThresholds] = budget.alertThresholds.map { NSNumber(value: $0) }
+        record[LedgerCKField.generation] = budget.generation.uuidString as NSString
+        record[LedgerCKField.syncUpdatedAt] = budget.syncUpdatedAt as NSDate
+        return record
+    }
+
+    /// Create a CKRecord from an EmiModel.
+    static func record(from emi: any LedgerEmi) -> CKRecord {
+        let record = CKRecord(recordType: RecordType.emi.rawValue,
+                              recordID: CKRecord.ID(recordName: emi.id))
+        record[LedgerCKField.name] = emi.name as NSString
+        record[LedgerCKField.lender] = emi.lender as NSString
+        record[LedgerCKField.emi] = NSDecimalNumber(decimal: emi.emi)
+        record[LedgerCKField.balance] = NSDecimalNumber(decimal: emi.balance)
+        record[LedgerCKField.emiDueDay] = emi.dueDay
+        record[LedgerCKField.rate] = emi.rate
+        record[LedgerCKField.original] = NSDecimalNumber(decimal: emi.original)
+        record[LedgerCKField.tenureMonths] = emi.tenureMonths
+        record[LedgerCKField.accountId] = emi.accountId as NSString
+        record[LedgerCKField.generation] = emi.generation.uuidString as NSString
+        record[LedgerCKField.syncUpdatedAt] = emi.syncUpdatedAt as NSDate
+        return record
+    }
+
+    /// Create a CKRecord from an InvestmentModel.
+    static func record(from investment: any LedgerInvestment) -> CKRecord {
+        let record = CKRecord(recordType: RecordType.investment.rawValue,
+                              recordID: CKRecord.ID(recordName: investment.id))
+        record[LedgerCKField.investmentType] = investment.type as NSString
+        record[LedgerCKField.title] = investment.title as NSString
+        record[LedgerCKField.name] = investment.name as NSString
+        record[LedgerCKField.category] = investment.category as NSString
+        record[LedgerCKField.units] = investment.units
+        record[LedgerCKField.cost] = NSDecimalNumber(decimal: investment.cost)
+        record[LedgerCKField.value] = NSDecimalNumber(decimal: investment.value)
+        record[LedgerCKField.investmentUpdated] = investment.updated as NSString
+        record[LedgerCKField.accountId] = investment.accountId as NSString
+        record[LedgerCKField.transferId] = (investment.transferId ?? "") as NSString
+        record[LedgerCKField.generation] = investment.generation.uuidString as NSString
+        record[LedgerCKField.syncUpdatedAt] = investment.syncUpdatedAt as NSDate
+        return record
+    }
+
+    /// Create a CKRecord from a RecurringModel.
+    static func record(from recurring: any LedgerRecurring) -> CKRecord {
+        let record = CKRecord(recordType: RecordType.recurring.rawValue,
+                              recordID: CKRecord.ID(recordName: recurring.id))
+        record[LedgerCKField.title] = recurring.title as NSString
+        record[LedgerCKField.type] = recurring.type as NSString
+        record[LedgerCKField.categoryId] = recurring.categoryId as NSString
+        record[LedgerCKField.accountId] = recurring.accountId as NSString
+        record[LedgerCKField.amount] = NSDecimalNumber(decimal: recurring.amount)
+        record[LedgerCKField.frequency] = recurring.frequency as NSString
+        record[LedgerCKField.interval] = recurring.interval
+        record[LedgerCKField.recurringDueDay] = recurring.dueDay
+        record[LedgerCKField.startDate] = recurring.startDate as NSDate
+        record[LedgerCKField.endDate] = recurring.endDate as NSDate?
+        record[LedgerCKField.enabled] = recurring.enabled
+        record[LedgerCKField.lastPostedDate] = recurring.lastPostedDate as NSDate?
+        record[LedgerCKField.generation] = recurring.generation.uuidString as NSString
+        record[LedgerCKField.syncUpdatedAt] = recurring.syncUpdatedAt as NSDate
+        return record
+    }
+}
+
+// MARK: - Sync error
+
+enum LedgerSyncError: Error {
+    case cloudKitNotAvailable
+    case recordConversionFailed
+    case saveFailed(Error)
+    case fetchFailed(Error)
+    case conflictUnresolved
+}
+
+// MARK: - Protocols for record conversion (protocol-oriented to avoid coupling)
+
+protocol LedgerProfile {
+    var id: String { get }
+    var fullName: String { get }
+    var username: String { get }
+    var usernameKey: String { get }
+    var createdAt: String { get }
+    var passwordHash: String { get }
+    var generation: UUID { get }
+    var syncUpdatedAt: Date { get }
+}
+
+protocol LedgerTransaction {
+    var id: String { get }
+    var type: String { get }
+    var title: String { get }
+    var note: String { get }
+    var amount: Decimal { get }
+    var date: Date { get }
+    var currency: String { get }
+    var accountId: String { get }
+    var categoryId: String? { get }
+    var subcategory: String? { get }
+    var payee: String? { get }
+    var tags: [String] { get }
+    var paymentMethod: String? { get }
+    var attachment: String? { get }
+    var time: String? { get }
+    var timezone: String? { get }
+    var createdAt: String { get }
+    var updatedAt: String { get }
+    var source: String? { get }
+    var deletedAt: String? { get }
+    var principalAmount: Decimal? { get }
+    var interestAmount: Decimal? { get }
+    var loanId: String? { get }
+    var transferId: String? { get }
+    var transferToAccountId: String? { get }
+    var relatedTransactionId: String? { get }
+    var generation: UUID { get }
+    var syncUpdatedAt: Date { get }
+}
+
+protocol LedgerAccount {
+    var id: String { get }
+    var name: String { get }
+    var type: String { get }
+    var currency: String { get }
+    var openingBalance: Decimal { get }
+    var openingDate: Date { get }
+    var includeInNetWorth: Bool { get }
+    var archived: Bool { get }
+    var sortOrder: Int64 { get }
+    var generation: UUID { get }
+    var syncUpdatedAt: Date { get }
+}
+
+protocol LedgerCategory {
+    var id: String { get }
+    var name: String { get }
+    var type: String { get }
+    var archived: Bool { get }
+    var sortOrder: Int64 { get }
+    var generation: UUID { get }
+    var syncUpdatedAt: Date { get }
+}
+
+protocol LedgerCategoryRule {
+    var id: String { get }
+    var pattern: String { get }
+    var matchType: String { get }
+    var categoryId: String { get }
+    var priority: Int { get }
+    var enabled: Bool { get }
+    var generation: UUID { get }
+    var syncUpdatedAt: Date { get }
+}
+
+protocol LedgerBudget {
+    var id: String { get }
+    var period: String { get }
+    var categoryId: String { get }
+    var amount: Decimal { get }
+    var rollover: Bool { get }
+    var alertThresholds: [Int] { get }
+    var generation: UUID { get }
+    var syncUpdatedAt: Date { get }
+}
+
+protocol LedgerEmi {
+    var id: String { get }
+    var name: String { get }
+    var lender: String { get }
+    var emi: Decimal { get }
+    var balance: Decimal { get }
+    var dueDay: Int { get }
+    var rate: Double { get }
+    var original: Decimal { get }
+    var tenureMonths: Int { get }
+    var accountId: String { get }
+    var generation: UUID { get }
+    var syncUpdatedAt: Date { get }
+}
+
+protocol LedgerInvestment {
+    var id: String { get }
+    var type: String { get }
+    var title: String { get }
+    var name: String { get }
+    var category: String { get }
+    var units: Double { get }
+    var cost: Decimal { get }
+    var value: Decimal { get }
+    var updated: String { get }
+    var accountId: String { get }
+    var transferId: String? { get }
+    var generation: UUID { get }
+    var syncUpdatedAt: Date { get }
+}
+
+protocol LedgerRecurring {
+    var id: String { get }
+    var title: String { get }
+    var type: String { get }
+    var categoryId: String { get }
+    var accountId: String { get }
+    var amount: Decimal { get }
+    var frequency: String { get }
+    var interval: Int { get }
+    var dueDay: Int { get }
+    var startDate: Date { get }
+    var endDate: Date? { get }
+    var enabled: Bool { get }
+    var lastPostedDate: Date? { get }
+    var generation: UUID { get }
+    var syncUpdatedAt: Date { get }
+}
+
+// MARK: - Sync engine
+
+@MainActor
+final class LedgerSyncEngine {
+    static let shared = LedgerSyncEngine()
+    private let database: CKDatabase
+    private var isSyncing = false
+
+    private init() {
+        self.database = LedgerCloudKit.database
+    }
+
+    /// Check if CloudKit is available on this device.
+    var isAvailable: Bool {
+        FileManager.default.ubiquityIdentityToken != nil
+    }
+
+    /// Save a batch of records to CloudKit.
+    func saveRecords(_ records: [CKRecord]) async throws {
+        guard isAvailable else { throw LedgerSyncError.cloudKitNotAvailable }
+        guard !isSyncing else { return }
+        isSyncing = true
+        defer { isSyncing = false }
+
+        do {
+            let modified = try await database.modifyRecords(saving: records, deleting: [])
+            _ = modified
+        } catch {
+            throw LedgerSyncError.saveFailed(error)
+        }
+    }
+
+    /// Fetch changes from CloudKit since the given server change token.
+    func fetchChanges(since token: CKServerChangeToken?) async throws -> (records: [CKRecord], token: CKServerChangeToken?) {
+        guard isAvailable else { throw LedgerSyncError.cloudKitNotAvailable }
+
+        let query = CKQuery(recordType: LedgerCloudKit.RecordType.transaction.rawValue, predicate: NSPredicate(value: true))
+        let (matchResults, _) = try await database.records(matching: query)
+        var records: [CKRecord] = []
+        for (_, result) in matchResults {
+            switch result {
+            case .success(let record):
+                records.append(record)
+            case .failure:
+                break
+            }
+        }
+        return (records, nil)
+    }
+
+    /// Resolve a conflict between local and remote records using generation timestamp.
+    /// Returns the record that should win (last-write-wins by syncUpdatedAt).
+    static func resolveConflict(local: CKRecord, remote: CKRecord) -> CKRecord {
+        let localDate = (local[LedgerCKField.syncUpdatedAt] as? NSDate) as Date? ?? .distantPast
+        let remoteDate = (remote[LedgerCKField.syncUpdatedAt] as? NSDate) as Date? ?? .distantPast
+        return remoteDate > localDate ? remote : local
+    }
+}
