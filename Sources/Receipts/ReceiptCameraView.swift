@@ -6,7 +6,7 @@ import CoreImage
 // MARK: - Receipt camera capture view (iOS)
 
 struct ReceiptCameraView: View {
-    @State private var cameraViewModel = ReceiptCameraViewModel()
+    @StateObject private var cameraViewModel = ReceiptCameraViewModel()
     @State private var showingResult = false
     @State private var recognizedText = ""
     @Environment(\.dismiss) private var dismiss
@@ -125,6 +125,7 @@ final class ReceiptCameraViewModel: ObservableObject {
     func start() async {
         guard session.inputs.isEmpty else { return }
         session.beginConfiguration()
+        defer { session.commitConfiguration() }
 
         guard let device = AVCaptureDevice.default(.builtInWideAngleCamera, for: .video, position: .back),
               let input = try? AVCaptureDeviceInput(device: device),
@@ -138,10 +139,10 @@ final class ReceiptCameraViewModel: ObservableObject {
             session.addOutput(output)
         }
 
-        session.commitConfiguration()
-
+        // Start running on a background queue to avoid blocking MainActor
+        let sessionToStart = session
         Task.detached(priority: .userInitiated) {
-            self.session.startRunning()
+            sessionToStart.startRunning()
         }
     }
 
@@ -155,6 +156,7 @@ final class ReceiptCameraViewModel: ObservableObject {
               let connection = output.connection(with: AVMediaType.video),
               connection.isEnabled else { return nil }
         isBusy = true
+        defer { isBusy = false }
 
         return await withCheckedContinuation { continuation in
             let delegate = PhotoCaptureDelegate { image in
@@ -167,7 +169,6 @@ final class ReceiptCameraViewModel: ObservableObject {
     }
 
     func recognizeReceipt(image: CGImage) async {
-        defer { isBusy = false }
         let request = VNRecognizeTextRequest()
         request.recognitionLevel = .accurate
         request.usesLanguageCorrection = true
@@ -186,9 +187,8 @@ final class ReceiptCameraViewModel: ObservableObject {
     }
 
     deinit {
-        Task { @MainActor in
-            stop()
-        }
+        // AVCaptureSession.stopRunning() is thread-safe
+        session.stopRunning()
     }
 }
 

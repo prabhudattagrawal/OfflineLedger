@@ -202,7 +202,7 @@ enum AuthPassword {
         let key = AuthPassword.deriveKey(fromPassword: password, salt: salt, iterations: iterations)
         let saltHex = salt.map { String(format: "%02x", $0) }.joined()
         let digestHex = Data(key).map { String(format: "%02x", $0) }.joined()
-        return "pbkdf2_sha256\(iterations)$\(saltHex)$\(digestHex)"
+        return "pbkdf2_sha256$\(iterations)$\(saltHex)$\(digestHex)"
     }
 
     static func verify(_ password: String, against storedHash: String) -> Bool {

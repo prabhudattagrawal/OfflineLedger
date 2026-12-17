@@ -358,14 +358,15 @@ enum LedgerModelContainer {
     }
 
     static var modelConfiguration: ModelConfiguration {
-        let storeURL = URL(fileURLWithPath: NSHomeDirectory())
-            .appendingPathComponent("Library/Application Support/OfflineLedger/LedgerStore", isDirectory: true)
-        try? FileManager.default.createDirectory(at: storeURL, withIntermediateDirectories: true)
+        let storeDir = URL(fileURLWithPath: NSHomeDirectory())
+            .appendingPathComponent("Library/Application Support/OfflineLedger", isDirectory: true)
+        try? FileManager.default.createDirectory(at: storeDir, withIntermediateDirectories: true)
+        let storeURL = storeDir.appendingPathComponent("LedgerStore.store")
         return ModelConfiguration(
             schema: schema,
             url: storeURL,
             allowsSave: true,
-            cloudKitDatabase: .automatic
+            cloudKitDatabase: .none
         )
     }
 
