@@ -94,7 +94,7 @@ final class LedgerStore: ObservableObject {
         tables = data
         profile = response["profile"] as? [String: Any]
         revision = response["revision"] as? String ?? ""
-        status = "Saved in encrypted Parquet"
+        status = "Saved to iCloud Drive"
     }
 
     func save() async {
@@ -108,7 +108,7 @@ final class LedgerStore: ObservableObject {
                 "data": tables,
             ])
             revision = response["revision"] as? String ?? revision
-            status = "Saved in encrypted Parquet"
+            status = "Saved to iCloud Drive"
         }
     }
 
@@ -313,8 +313,12 @@ final class LedgerStore: ObservableObject {
         guard let resources = Bundle.main.resourceURL else {
             throw LedgerError.message("Ledger’s private data engine is missing. Reinstall the native app and open it again.")
         }
-        let support = FileManager.default.homeDirectoryForCurrentUser
-            .appendingPathComponent("Library/Application Support/Ledger")
+        let home = FileManager.default.homeDirectoryForCurrentUser
+        let support = home.appendingPathComponent("Library/Application Support/Ledger")
+        let iCloudData = home.appendingPathComponent(
+            "Library/Mobile Documents/com~apple~CloudDocs/Ledger/Data"
+        )
+        let localBackups = support.appendingPathComponent("Backups")
         let python = runtimePaths.python
         let runtime = resources.appendingPathComponent("LedgerRuntime")
         let script = resources.appendingPathComponent("native-bridge.py")
@@ -333,9 +337,8 @@ final class LedgerStore: ObservableObject {
             "LEDGER_RUNTIME": runtime.path,
             "PYTHONPATH": runtimePaths.sitePackages.path,
             "PYTHONHOME": python.deletingLastPathComponent().deletingLastPathComponent().path,
-            "LEDGER_DATA_DIR": support.appendingPathComponent("Data").path,
-            "LEDGER_BACKUP_DIR": FileManager.default.homeDirectoryForCurrentUser
-                .appendingPathComponent("Library/Mobile Documents/com~apple~CloudDocs/Ledger/Backups").path,
+            "LEDGER_DATA_DIR": iCloudData.path,
+            "LEDGER_BACKUP_DIR": localBackups.path,
         ]) { _, replacement in replacement }
         process.standardInput = input
         process.standardOutput = output

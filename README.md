@@ -21,18 +21,29 @@ server or browser session.
 - Scan receipt images or PDFs on-device using Apple Vision, with optional
   Tesseract OCR when available.
 - Import Parquet or ZIP files and export a full ledger or individual tables.
-- Store records in encrypted Parquet snapshots and create backups.
+- Store records in encrypted Parquet snapshots in iCloud Drive, with daily
+  encrypted backups stored locally.
 - Set System, Light, or Dark appearance from **OfflineLedger → Settings…**; manage
   profile security and data transfer from the in-app Settings page.
 
 ## Privacy and setup
 
 The app's native data interface uses a local process bridge, not an HTTP
-listener. Profile data and the encryption key are stored under
-`~/Library/Application Support/Ledger/`. First-time runtime setup requires
-Python 3.9 or newer and may need internet access to install `pyarrow` and
-`cryptography`. Normal local data operations do not require internet access
-after setup.
+listener. Ledger profiles and encrypted snapshots are stored in iCloud Drive at
+`~/Library/Mobile Documents/com~apple~CloudDocs/Ledger/Data`. The device
+encryption key is cached at `~/Library/Application Support/Ledger/data.key`, and
+encrypted daily backups are kept locally under
+`~/Library/Application Support/Ledger/Backups/`.
+
+To use the same ledger on another Mac with your iCloud Drive, sign in there with
+the same profile username and password. A password-protected copy of the
+encryption key is stored in iCloud Drive; the password itself is never stored.
+Profiles without a password remain usable only on the Mac holding the local key.
+The first launch copies any existing local ledger into iCloud Drive and keeps
+the old local copy for recovery. First-time runtime setup requires Python 3.9 or
+newer and may need internet access to install `pyarrow` and `cryptography`.
+Normal ledger operations do not require internet access after setup, apart from
+iCloud Drive syncing.
 
 ## Build
 

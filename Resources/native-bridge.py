@@ -33,22 +33,20 @@ def state(profile):
 
 
 def dispatch(payload):
+    server.bootstrap_storage()
     action = payload.get("action")
     if action == "profiles":
+        if server.local_data_key() is None and server.PROFILES_FILE.exists():
+            return {"count": 0, "locked": True}
         return {"count": len(server.read_profiles())}
     if action == "maintenance":
+        if server.local_data_key() is None and server.PROFILES_FILE.exists():
+            return {"backupsCreated": 0, "locked": True}
         return {"backupsCreated": server.backup_due_profiles()}
     if action == "signin":
         username = str(payload.get("username", "")).strip()
         password = str(payload.get("password", ""))
-        profile = server.find_profile(username)
-        if not profile:
-            raise PermissionError("Username or password is incorrect.")
-        stored_hash = profile.get("passwordHash") or ""
-        if stored_hash and not server.password_matches(password, stored_hash):
-            raise PermissionError("Password is incorrect.")
-        if not stored_hash and password:
-            raise PermissionError("This profile has no password. Leave it blank.")
+        profile = server.authenticate_profile(username, password)
         return {"profile": public_profile(profile), "profileID": profile["id"]}
     if action == "create":
         profile, first_profile = server.create_profile(payload)

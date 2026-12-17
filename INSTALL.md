@@ -48,11 +48,22 @@ identified developer, macOS may ask you to confirm that you want to open it.
 
 ## Data and network notes
 
-Profile data and the encryption key are kept under
-`~/Library/Application Support/Ledger/`. The native app uses a private local
-Python subprocess bridge; it does not need an HTTP server. Internet access is
-used by first-time dependency setup only; ordinary local ledger operations work
-without it.
+Ledger profiles and encrypted snapshots are stored primarily in iCloud Drive at
+`~/Library/Mobile Documents/com~apple~CloudDocs/Ledger/Data`. Encrypted daily
+backups are kept locally under `~/Library/Application Support/Ledger/Backups/`,
+and the device encryption key is cached at
+`~/Library/Application Support/Ledger/data.key`. The first launch copies an
+existing local ledger from `~/Library/Application Support/Ledger/Data/` into
+iCloud Drive and leaves the old local copy in place for recovery.
+
+Use the same profile username and password on another Mac signed in to the same
+iCloud Drive to unlock the ledger there. The password is required on other Macs;
+a password-protected key copy is stored in iCloud Drive. iCloud Drive syncing is
+eventual, so avoid editing the same profile on two Macs at the same time.
+
+The native app uses a private local Python subprocess bridge; it does not need an
+HTTP server. Internet access is used by first-time dependency setup and by
+iCloud Drive syncing; ordinary ledger operations do not open an HTTP listener.
 
 ## Troubleshooting
 

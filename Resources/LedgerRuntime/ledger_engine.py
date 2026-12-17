@@ -1,5 +1,6 @@
 """Local encrypted Parquet data engine for the native Ledger app."""
 
+import base64
 import json
 import hashlib
 import hmac
@@ -26,12 +27,22 @@ from datetime import datetime, timedelta, timezone
 
 
 ROOT = Path(__file__).resolve().parent
-DATA_DIR = Path(os.environ.get("LEDGER_DATA_DIR", str(ROOT / "income_expense_data"))).expanduser()
+KEY_DIR = Path(os.environ.get(
+    "LEDGER_KEY_DIR", str(Path.home() / "Library" / "Application Support" / "Ledger")
+)).expanduser()
+DATA_DIR = Path(os.environ.get(
+    "LEDGER_DATA_DIR", str(Path.home() / "Library" / "Mobile Documents" / "com~apple~CloudDocs" / "Ledger" / "Data")
+)).expanduser()
+LEGACY_DATA_DIR = Path(os.environ.get(
+    "LEDGER_LEGACY_DATA_DIR", str(KEY_DIR / "Data")
+)).expanduser()
 PROFILES_FILE = DATA_DIR / "profiles.parquet"
 PROFILE_DATA_DIR = DATA_DIR / "profiles"
-KEY_DIR = Path.home() / "Library" / "Application Support" / "Ledger"
+KEY_WRAP_DIR = DATA_DIR / "keys"
 DATA_KEY_FILE = KEY_DIR / "data.key"
-BACKUP_DIR = Path(os.environ["LEDGER_BACKUP_DIR"]).expanduser() if os.environ.get("LEDGER_BACKUP_DIR") else None
+BACKUP_DIR = Path(os.environ.get(
+    "LEDGER_BACKUP_DIR", str(KEY_DIR / "Backups")
+)).expanduser()
 BACKUP_RETENTION_DAYS = 30
 BACKUP_CHECK_INTERVAL_SECONDS = 60 * 60
 CURRENT_SCHEMA_VERSION = 4
@@ -47,6 +58,8 @@ PROFILE_SCHEMA = pa.schema([
     ("passwordHash", pa.string()),
 ])
 PASSWORD_ITERATIONS = 310000
+KEY_WRAP_VERSION = 1
+KEY_WRAP_ITERATIONS = PASSWORD_ITERATIONS
 SESSION_SECONDS = 12 * 60 * 60
 SESSIONS = {}
 LOGIN_ATTEMPTS = {}
@@ -171,6 +184,45 @@ SCHEMAS = {
 
 
 
+def bootstrap_storage():
+    """Create the iCloud primary folder and copy the old local primary once."""
+    try:
+        DATA_DIR.mkdir(parents=True, exist_ok=True)
+    except OSError as exc:
+        raise RuntimeError(
+            "iCloud Drive storage is unavailable. Turn on iCloud Drive for this Mac "
+            "and allow OfflineLedger to access it."
+        ) from exc
+    try:
+        BACKUP_DIR.mkdir(parents=True, exist_ok=True)
+    except OSError:
+        pass
+    try:
+        if DATA_DIR.resolve() == LEGACY_DATA_DIR.resolve():
+            return
+    except OSError:
+        pass
+    legacy_has_data = (
+        (LEGACY_DATA_DIR / "profiles.parquet").exists()
+        or any(LEGACY_DATA_DIR.glob("*.parquet"))
+        or (LEGACY_DATA_DIR / "profiles").is_dir()
+    )
+    if not legacy_has_data or not LEGACY_DATA_DIR.is_dir():
+        return
+    try:
+        names = os.listdir(DATA_DIR)
+    except OSError:
+        names = []
+    primary_has_data = (
+        PROFILES_FILE.exists()
+        or PROFILE_DATA_DIR.exists()
+        or any(name.startswith("profiles") and ".parquet" in name for name in names)
+    )
+    if not primary_has_data:
+        # Keep the old local copy for recovery; iCloud Drive becomes the primary copy.
+        shutil.copytree(LEGACY_DATA_DIR, DATA_DIR, dirs_exist_ok=True)
+
+
 def atomic_write(path, table, prefix):
     path.parent.mkdir(parents=True, exist_ok=True)
     with NamedTemporaryFile(dir=str(path.parent), prefix=prefix + "-", suffix=".tmp", delete=False) as tmp:
@@ -179,7 +231,7 @@ def atomic_write(path, table, prefix):
         pq.write_table(table, temp_path, compression="zstd")
         parquet_data = temp_path.read_bytes()
         nonce = secrets.token_bytes(12)
-        encrypted = ENCRYPTED_MAGIC + nonce + AESGCM(data_key()).encrypt(
+        encrypted = ENCRYPTED_MAGIC + nonce + AESGCM(require_local_data_key()).encrypt(
             nonce, parquet_data, str(path.name).encode()
         )
         temp_path.write_bytes(encrypted)
@@ -189,21 +241,9 @@ def atomic_write(path, table, prefix):
             temp_path.unlink()
 
 
-def data_key():
-    KEY_DIR.mkdir(parents=True, exist_ok=True)
-    try:
-        os.chmod(KEY_DIR, 0o700)
-    except OSError:
-        pass
+def local_data_key():
     if not DATA_KEY_FILE.exists():
-        with NamedTemporaryFile(dir=str(KEY_DIR), prefix="data-key-", delete=False) as tmp:
-            tmp.write(secrets.token_bytes(32))
-            temp = Path(tmp.name)
-        os.chmod(temp, 0o600)
-        try:
-            os.replace(temp, DATA_KEY_FILE)
-        finally:
-            temp.unlink(missing_ok=True)
+        return None
     os.chmod(DATA_KEY_FILE, 0o600)
     key = DATA_KEY_FILE.read_bytes()
     if len(key) != 32:
@@ -211,20 +251,246 @@ def data_key():
     return key
 
 
+def save_local_data_key(key):
+    if len(key) != 32:
+        raise RuntimeError("Ledger encryption key is invalid; refusing to save it.")
+    KEY_DIR.mkdir(parents=True, exist_ok=True)
+    try:
+        os.chmod(KEY_DIR, 0o700)
+    except OSError:
+        pass
+    with NamedTemporaryFile(dir=str(KEY_DIR), prefix="data-key-", delete=False) as tmp:
+        tmp.write(key)
+        temp = Path(tmp.name)
+    try:
+        os.chmod(temp, 0o600)
+        os.replace(temp, DATA_KEY_FILE)
+    finally:
+        temp.unlink(missing_ok=True)
+    os.chmod(DATA_KEY_FILE, 0o600)
+    return key
+
+
+def require_local_data_key():
+    key = local_data_key()
+    if key is None:
+        raise RuntimeError(
+            "Ledger encryption key is missing on this Mac. Sign in with your profile "
+            "username and password to unlock iCloud Drive data."
+        )
+    return key
+
+
+def data_key():
+    key = local_data_key()
+    if key is not None:
+        return key
+    for path in DATA_DIR.rglob("*.parquet"):
+        try:
+            with path.open("rb") as handle:
+                if handle.read(len(ENCRYPTED_MAGIC)) == ENCRYPTED_MAGIC:
+                    raise RuntimeError(
+                        "Ledger encryption key is missing on this Mac. Sign in with your "
+                        "profile username and password to unlock iCloud Drive data."
+                    )
+        except OSError:
+            continue
+    return save_local_data_key(secrets.token_bytes(32))
+
+
+def _key_wrap_aad(profile_id):
+    return ("offlineledger-key-v1:" + profile_id).encode("utf-8")
+
+
+def _password_kek(password, salt, iterations):
+    return hashlib.pbkdf2_hmac(
+        "sha256", password.encode("utf-8"), salt, iterations, dklen=32
+    )
+
+
+def _key_wrapper_filename(username_key):
+    if not re.fullmatch(r"[a-z0-9_-]{2,20}", username_key):
+        raise ValueError("Invalid profile key.")
+    return hashlib.sha256(username_key.encode("utf-8")).hexdigest() + ".json"
+
+
+def key_wrapper_path(profile):
+    username_key = str(profile.get("usernameKey") or "")
+    return KEY_WRAP_DIR / _key_wrapper_filename(username_key)
+
+
+def write_key_wrapper(profile, password, key=None):
+    if not password:
+        raise ValueError("A profile password is required to share the encryption key.")
+    key = key or require_local_data_key()
+    profile_id = str(profile["id"])
+    salt = secrets.token_bytes(16)
+    nonce = secrets.token_bytes(12)
+    ciphertext = AESGCM(_password_kek(password, salt, KEY_WRAP_ITERATIONS)).encrypt(
+        nonce, key, _key_wrap_aad(profile_id)
+    )
+    payload = {
+        "version": KEY_WRAP_VERSION,
+        "profileId": profile_id,
+        "iterations": KEY_WRAP_ITERATIONS,
+        "salt": base64.b64encode(salt).decode("ascii"),
+        "nonce": base64.b64encode(nonce).decode("ascii"),
+        "ciphertext": base64.b64encode(ciphertext).decode("ascii"),
+    }
+    path = key_wrapper_path(profile)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with NamedTemporaryFile(
+        dir=str(path.parent), prefix=".key-", suffix=".tmp", mode="w",
+        encoding="utf-8", delete=False
+    ) as tmp:
+        json.dump(payload, tmp, separators=(",", ":"), sort_keys=True)
+        temp = Path(tmp.name)
+    try:
+        os.chmod(temp, 0o600)
+        os.replace(temp, path)
+    finally:
+        temp.unlink(missing_ok=True)
+
+
+def read_key_wrapper(path):
+    try:
+        payload = json.loads(path.read_text("utf-8"))
+    except (OSError, ValueError) as exc:
+        raise RuntimeError("The shared iCloud key file is unreadable.") from exc
+    if not isinstance(payload, dict) or payload.get("version") != KEY_WRAP_VERSION:
+        raise RuntimeError("The shared iCloud key file uses an unsupported format.")
+    profile_id = payload.get("profileId")
+    iterations = payload.get("iterations")
+    if (
+        not isinstance(profile_id, str)
+        or not re.fullmatch(r"[0-9a-f-]{36}", profile_id)
+        or isinstance(iterations, bool)
+        or not isinstance(iterations, int)
+        or not 100_000 <= iterations <= 5_000_000
+    ):
+        raise RuntimeError("The shared iCloud key file is invalid.")
+    try:
+        salt = base64.b64decode(str(payload.get("salt", "")).encode("ascii"), validate=True)
+        nonce = base64.b64decode(str(payload.get("nonce", "")).encode("ascii"), validate=True)
+        ciphertext = base64.b64decode(
+            str(payload.get("ciphertext", "")).encode("ascii"), validate=True
+        )
+    except (ValueError, UnicodeEncodeError) as exc:
+        raise RuntimeError("The shared iCloud key file is invalid.") from exc
+    if len(salt) != 16 or len(nonce) != 12 or len(ciphertext) < 48:
+        raise RuntimeError("The shared iCloud key file is invalid.")
+    return profile_id, iterations, salt, nonce, ciphertext
+
+
+def decrypt_key_wrapper(path, password):
+    if not password:
+        raise PermissionError(
+            "Enter this profile's password to unlock iCloud Drive data on this Mac."
+        )
+    profile_id, iterations, salt, nonce, ciphertext = read_key_wrapper(path)
+    try:
+        key = AESGCM(_password_kek(password, salt, iterations)).decrypt(
+            nonce, ciphertext, _key_wrap_aad(profile_id)
+        )
+    except Exception as exc:
+        raise PermissionError("Username or password is incorrect.") from exc
+    if len(key) != 32:
+        raise RuntimeError("The shared iCloud key file is invalid.")
+    return profile_id, key
+
+
+def ensure_key_wrapper(profile, password):
+    if not password:
+        return False
+    key = require_local_data_key()
+    path = key_wrapper_path(profile)
+    if path.is_file():
+        try:
+            profile_id, wrapped_key = decrypt_key_wrapper(path, password)
+            if profile_id == str(profile["id"]) and hmac.compare_digest(wrapped_key, key):
+                return False
+        except (PermissionError, RuntimeError):
+            pass
+    write_key_wrapper(profile, password, key)
+    return True
+
+
+def remove_key_wrapper(profile):
+    key_wrapper_path(profile).unlink(missing_ok=True)
+
+
+def unlock_shared_key(username_key, password):
+    try:
+        wrapper_name = _key_wrapper_filename(username_key)
+    except ValueError:
+        raise PermissionError("Username or password is incorrect.")
+    path = KEY_WRAP_DIR / wrapper_name
+    if not path.is_file():
+        raise PermissionError(
+            "This profile cannot be unlocked on this Mac. Sign in on the Mac that "
+            "created it once with its profile password, then try again."
+        )
+    profile_id, key = decrypt_key_wrapper(path, password)
+    save_local_data_key(key)
+    try:
+        profiles = read_profiles()
+    except Exception as exc:
+        DATA_KEY_FILE.unlink(missing_ok=True)
+        raise RuntimeError(
+            "The shared iCloud key does not match the ledger data in iCloud Drive."
+        ) from exc
+    profile = next(
+        (
+            item for item in profiles
+            if item["id"] == profile_id and item.get("usernameKey") == username_key
+        ),
+        None,
+    )
+    if not profile:
+        DATA_KEY_FILE.unlink(missing_ok=True)
+        raise PermissionError("Username or password is incorrect.")
+    return profile
+
+
+def authenticate_profile(username, password):
+    username = str(username or "").strip()
+    password = str(password or "")
+    if local_data_key() is None and PROFILES_FILE.exists():
+        unlock_shared_key(username.lower(), password)
+    profile = find_profile(username)
+    if not profile:
+        raise PermissionError("Username or password is incorrect.")
+    stored_hash = profile.get("passwordHash") or ""
+    if stored_hash and not password_matches(password, stored_hash):
+        raise PermissionError("Password is incorrect.")
+    if not stored_hash and password:
+        raise PermissionError("This profile has no password. Leave it blank.")
+    if stored_hash:
+        ensure_key_wrapper(profile, password)
+    return profile
+
+
 def read_parquet(path):
     raw = path.read_bytes()
     if raw.startswith(ENCRYPTED_MAGIC):
         nonce_start = len(ENCRYPTED_MAGIC)
         nonce = raw[nonce_start:nonce_start + 12]
-        raw = AESGCM(data_key()).decrypt(
-            nonce, raw[nonce_start + 12:], path.name.encode()
-        )
+        try:
+            raw = AESGCM(require_local_data_key()).decrypt(
+                nonce, raw[nonce_start + 12:], path.name.encode()
+            )
+        except Exception as exc:
+            raise RuntimeError(
+                "Could not decrypt ledger data. The encryption key on this Mac does "
+                "not match the data in iCloud Drive."
+            ) from exc
         return pq.read_table(pa.BufferReader(raw))
     # Compatibility with old, unencrypted Parquet files. The next save encrypts them.
     return pq.read_table(path)
 
 
 def encrypt_existing_parquet():
+    data_key()
     for path in DATA_DIR.rglob("*.parquet"):
         if path.is_symlink():
             continue
@@ -899,6 +1165,7 @@ def create_profile(payload):
         raise ValueError("Password must be 256 characters or fewer.")
 
     first_profile = len(profiles) == 0
+    data_key()
     profile = {
         "id": str(uuid.uuid4()),
         "fullName": full_name,
@@ -927,6 +1194,8 @@ def create_profile(payload):
 
     profiles.append(profile)
     write_profiles(profiles)
+    if password:
+        ensure_key_wrapper(profile, password)
     # Keep the legacy files in place for recoverability, but encrypt their contents too.
     for name in legacy_tables:
         old_path = DATA_DIR / (name + ".parquet")
@@ -962,6 +1231,10 @@ def set_profile_password(profile, current_password, new_password):
             raise PermissionError("Current password is incorrect.")
         item["passwordHash"] = password_hash(new_password) if new_password else ""
         write_profiles(profiles)
+        if new_password:
+            ensure_key_wrapper(item, new_password)
+        else:
+            remove_key_wrapper(item)
         return item
     raise ValueError("Profile not found.")
 

@@ -2,6 +2,29 @@
 
 All notable changes to OfflineLedger are documented here.
 
+## [1.4.0] - 2026-12-17
+
+### Added
+
+- iCloud Drive as the primary ledger storage location: profiles and encrypted
+  Parquet snapshots are stored under
+  `~/Library/Mobile Documents/com~apple~CloudDocs/Ledger/Data`.
+- Password-protected encryption key sharing through iCloud Drive: sign in with
+  the same profile username and password on another Mac to unlock the same
+  ledger. The password itself is never stored; only an encrypted key copy is.
+- Encrypted daily backups kept locally under
+  `~/Library/Application Support/Ledger/Backups/`.
+- First launch copies an existing local ledger into iCloud Drive and retains the
+  old local copy for recovery.
+
+### Changed
+
+- Primary data directory moved from `~/Library/Application Support/Ledger/Data/`
+  to iCloud Drive; local `data.key` cache and backups remain under
+  `~/Library/Application Support/Ledger/`.
+- Sign-in status card now shows "Primary storage: iCloud Drive".
+- Password field clarified: a profile password unlocks the ledger on other Macs.
+
 ## [1.3.0] - 2026-12-17
 
 ### Added

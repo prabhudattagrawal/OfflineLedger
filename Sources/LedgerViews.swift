@@ -457,7 +457,7 @@ private struct SignInView: View {
                     .textContentType(.username)
                     .autocorrectionDisabled()
                     .onSubmit { attempt() }
-                SecureField("Password (Optional)", text: $password)
+                SecureField(createMode ? "Password (unlocks on other Macs)" : "Password (if set)", text: $password)
                     .textContentType(.password)
                     .onSubmit { attempt() }
                 Button(createMode ? "Create profile" : "Sign in") {
@@ -486,7 +486,7 @@ private struct SignInView: View {
             }
             .buttonStyle(.plain)
             .foregroundStyle(Color.ledgerAccent)
-            Text("Without a password, anyone with access to this Mac can sign in.")
+            Text("Without a password, anyone with access to this Mac can sign in, and the profile cannot be unlocked on other Macs.")
                 .font(.caption)
                 .foregroundStyle(.secondary)
                 .multilineTextAlignment(.center)
@@ -1410,6 +1410,7 @@ private struct SettingsView: View {
                 }
                 LazyVGrid(columns: [GridItem(.adaptive(minimum: 190))], spacing: 12) {
                     HealthCard(title: "Encrypted format", value: "Parquet", note: "AES-256-GCM snapshots")
+                    HealthCard(title: "Primary storage", value: "iCloud Drive", note: "Local daily backups")
                     HealthCard(title: "Transactions", value: "\(store.rows("transactions").count)", note: "Current profile")
                     HealthCard(title: "Accounts", value: "\(store.rows("accounts").count)", note: "Active and archived")
                     HealthCard(title: "Profile", value: store.profile?["username"] as? String ?? "—", note: store.status)
@@ -1514,8 +1515,11 @@ private struct SettingsView: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(.vertical, 6)
                 }
-                GroupBox("Optional profile password") {
+                GroupBox("Profile password") {
                     VStack(alignment: .leading, spacing: 12) {
+                        Text("Use the same profile username and password to unlock this ledger on another Mac using your iCloud Drive. A profile without a password stays locked to this Mac.")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
                         SecureField("Current password (if set)", text: $currentPassword)
                             .textFieldStyle(.roundedBorder)
                         SecureField("New password (blank removes it)", text: $newPassword)
