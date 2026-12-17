@@ -11,6 +11,10 @@
 		A10000000000000000000014 /* LedgerStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000015 /* LedgerStore.swift */; };
 		A10000000000000000000016 /* LedgerViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000017 /* LedgerViews.swift */; };
 		A10000000000000000000018 /* ReceiptSupport.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000019 /* ReceiptSupport.swift */; };
+		A10000000000000000000021 /* LedgerModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000020 /* LedgerModels.swift */; };
+		A10000000000000000000023 /* LedgerCrypto.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000022 /* LedgerCrypto.swift */; };
+		A10000000000000000000024 /* CryptoKit.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = A10000000000000000000025 /* CryptoKit.framework */; };
+		A10000000000000000000026 /* SwiftData.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = A10000000000000000000027 /* SwiftData.framework */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
@@ -20,6 +24,10 @@
 		A10000000000000000000015 /* LedgerStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Sources/LedgerStore.swift; sourceTree = "<group>"; };
 		A10000000000000000000017 /* LedgerViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Sources/LedgerViews.swift; sourceTree = "<group>"; };
 		A10000000000000000000019 /* ReceiptSupport.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Sources/ReceiptSupport.swift; sourceTree = "<group>"; };
+		A10000000000000000000020 /* LedgerModels.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Sources/Models/LedgerModels.swift; sourceTree = "<group>"; };
+		A10000000000000000000022 /* LedgerCrypto.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Sources/Crypto/LedgerCrypto.swift; sourceTree = "<group>"; };
+		A10000000000000000000025 /* CryptoKit.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = CryptoKit.framework; path = System/Library/Frameworks/CryptoKit.framework; sourceTree = SDKROOT; };
+		A10000000000000000000027 /* SwiftData.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = SwiftData.framework; path = System/Library/Frameworks/SwiftData.framework; sourceTree = SDKROOT; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -27,6 +35,8 @@
 			isa = PBXFrameworksBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				A10000000000000000000024 /* CryptoKit.framework in Frameworks */,
+				A10000000000000000000026 /* SwiftData.framework in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -40,7 +50,11 @@
 				A10000000000000000000015 /* LedgerStore.swift */,
 				A10000000000000000000017 /* LedgerViews.swift */,
 				A10000000000000000000019 /* ReceiptSupport.swift */,
+				A10000000000000000000020 /* LedgerModels.swift */,
+				A10000000000000000000022 /* LedgerCrypto.swift */,
 				A10000000000000000000003 /* Info.plist */,
+				A10000000000000000000025 /* CryptoKit.framework */,
+				A10000000000000000000027 /* SwiftData.framework */,
 				A10000000000000000000007 /* Products */,
 			);
 			sourceTree = "<group>";
@@ -124,6 +138,8 @@
 				A10000000000000000000014 /* LedgerStore.swift in Sources */,
 				A10000000000000000000016 /* LedgerViews.swift in Sources */,
 				A10000000000000000000018 /* ReceiptSupport.swift in Sources */,
+				A10000000000000000000021 /* LedgerModels.swift in Sources */,
+				A10000000000000000000023 /* LedgerCrypto.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

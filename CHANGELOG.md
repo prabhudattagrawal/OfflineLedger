@@ -2,6 +2,21 @@
 
 All notable changes to OfflineLedger are documented here.
 
+## [1.4.1] - 2026-12-18: M1 — SwiftData native storage + CryptoKit
+
+### Added
+
+- SwiftData `@Model` classes for all ledger tables (Transaction, Account,
+  Category, CategoryRule, Budget, Emi, Investment, Recurring, Profile), matching
+  `ledger_engine.py` schemas exactly.
+- CryptoKit encryption layer: AES-GCM `LEDGER-ENC-1` envelope encryption,
+  per-device 256-bit data key, PBKDF2-SHA256 (310k iterations) key wrapping for
+  profile password protection.
+- `LedgerModelContainer` with SwiftData schema, model configuration, and container
+  factory for local encrypted storage.
+- Files added to `LedgerNative.xcodeproj` with CryptoKit and SwiftData frameworks
+  linked.
+
 ## [1.4.0] - 2026-12-17
 
 ### Added

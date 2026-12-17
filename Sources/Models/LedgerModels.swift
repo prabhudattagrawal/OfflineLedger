@@ -1,0 +1,373 @@
+import SwiftData
+import Foundation
+
+// MARK: - Profile
+
+@Model
+final class ProfileModel {
+    @Attribute(.unique) var id: String
+    var fullName: String
+    var username: String
+    var usernameKey: String
+    var createdAt: String
+    var passwordHash: String
+    var generation: UUID
+    var updatedAt: Date
+
+    init(id: String, fullName: String, username: String, usernameKey: String,
+         createdAt: String, passwordHash: String, generation: UUID = UUID(), updatedAt: Date = .now) {
+        self.id = id
+        self.fullName = fullName
+        self.username = username
+        self.usernameKey = usernameKey
+        self.createdAt = createdAt
+        self.passwordHash = passwordHash
+        self.generation = generation
+        self.updatedAt = updatedAt
+    }
+}
+
+// MARK: - Transaction
+
+@Model
+final class TransactionModel {
+    @Attribute(.unique) var id: String
+    var type: String
+    var title: String
+    var note: String
+    var amount: Decimal
+    var date: Date
+    var currency: String
+    var accountId: String
+    var categoryId: String?
+    var subcategory: String?
+    var payee: String?
+    var tags: [String]
+    var paymentMethod: String?
+    var attachment: String?
+    var time: String?
+    var timezone: String?
+    var createdAt: String
+    var updatedAt: String
+    var source: String?
+    var deletedAt: String?
+    var principalAmount: Decimal?
+    var interestAmount: Decimal?
+    var loanId: String?
+    var transferId: String?
+    var transferToAccountId: String?
+    var relatedTransactionId: String?
+    var generation: UUID
+    var syncUpdatedAt: Date
+
+    init(id: String, type: String, title: String, note: String, amount: Decimal,
+         date: Date, currency: String, accountId: String, categoryId: String? = nil,
+         subcategory: String? = nil, payee: String? = nil, tags: [String] = [],
+         paymentMethod: String? = nil, attachment: String? = nil, time: String? = nil,
+         timezone: String? = nil, createdAt: String, updatedAt: String, source: String? = nil,
+         deletedAt: String? = nil, principalAmount: Decimal? = nil, interestAmount: Decimal? = nil,
+         loanId: String? = nil, transferId: String? = nil,
+         transferToAccountId: String? = nil, relatedTransactionId: String? = nil,
+         generation: UUID = UUID(), syncUpdatedAt: Date = .now) {
+        self.id = id
+        self.type = type
+        self.title = title
+        self.note = note
+        self.amount = amount
+        self.date = date
+        self.currency = currency
+        self.accountId = accountId
+        self.categoryId = categoryId
+        self.subcategory = subcategory
+        self.payee = payee
+        self.tags = tags
+        self.paymentMethod = paymentMethod
+        self.attachment = attachment
+        self.time = time
+        self.timezone = timezone
+        self.createdAt = createdAt
+        self.updatedAt = updatedAt
+        self.source = source
+        self.deletedAt = deletedAt
+        self.principalAmount = principalAmount
+        self.interestAmount = interestAmount
+        self.loanId = loanId
+        self.transferId = transferId
+        self.transferToAccountId = transferToAccountId
+        self.relatedTransactionId = relatedTransactionId
+        self.generation = generation
+        self.syncUpdatedAt = syncUpdatedAt
+    }
+}
+
+// MARK: - Account
+
+@Model
+final class AccountModel {
+    @Attribute(.unique) var id: String
+    var name: String
+    var type: String
+    var currency: String
+    var openingBalance: Decimal
+    var openingDate: Date
+    var includeInNetWorth: Bool
+    var archived: Bool
+    var sortOrder: Int64
+    var generation: UUID
+    var syncUpdatedAt: Date
+
+    init(id: String, name: String, type: String, currency: String, openingBalance: Decimal,
+         openingDate: Date, includeInNetWorth: Bool = true, archived: Bool = false,
+         sortOrder: Int64 = 0, generation: UUID = UUID(), syncUpdatedAt: Date = .now) {
+        self.id = id
+        self.name = name
+        self.type = type
+        self.currency = currency
+        self.openingBalance = openingBalance
+        self.openingDate = openingDate
+        self.includeInNetWorth = includeInNetWorth
+        self.archived = archived
+        self.sortOrder = sortOrder
+        self.generation = generation
+        self.syncUpdatedAt = syncUpdatedAt
+    }
+}
+
+// MARK: - Category
+
+@Model
+final class CategoryModel {
+    @Attribute(.unique) var id: String
+    var name: String
+    var type: String
+    var archived: Bool
+    var sortOrder: Int64
+    var generation: UUID
+    var syncUpdatedAt: Date
+
+    init(id: String, name: String, type: String, archived: Bool = false,
+         sortOrder: Int64 = 0, generation: UUID = UUID(), syncUpdatedAt: Date = .now) {
+        self.id = id
+        self.name = name
+        self.type = type
+        self.archived = archived
+        self.sortOrder = sortOrder
+        self.generation = generation
+        self.syncUpdatedAt = syncUpdatedAt
+    }
+}
+
+// MARK: - CategoryRule
+
+@Model
+final class CategoryRuleModel {
+    @Attribute(.unique) var id: String
+    var pattern: String
+    var matchType: String
+    var categoryId: String
+    var priority: Int
+    var enabled: Bool
+    var generation: UUID
+    var syncUpdatedAt: Date
+
+    init(id: String, pattern: String, matchType: String, categoryId: String,
+         priority: Int = 0, enabled: Bool = true, generation: UUID = UUID(),
+         syncUpdatedAt: Date = .now) {
+        self.id = id
+        self.pattern = pattern
+        self.matchType = matchType
+        self.categoryId = categoryId
+        self.priority = priority
+        self.enabled = enabled
+        self.generation = generation
+        self.syncUpdatedAt = syncUpdatedAt
+    }
+}
+
+// MARK: - Budget
+
+@Model
+final class BudgetModel {
+    @Attribute(.unique) var id: String
+    var period: String
+    var categoryId: String
+    var amount: Decimal
+    var rollover: Bool
+    var alertThresholds: [Int]
+    var generation: UUID
+    var syncUpdatedAt: Date
+
+    init(id: String, period: String, categoryId: String, amount: Decimal,
+         rollover: Bool = false, alertThresholds: [Int] = [], generation: UUID = UUID(),
+         syncUpdatedAt: Date = .now) {
+        self.id = id
+        self.period = period
+        self.categoryId = categoryId
+        self.amount = amount
+        self.rollover = rollover
+        self.alertThresholds = alertThresholds
+        self.generation = generation
+        self.syncUpdatedAt = syncUpdatedAt
+    }
+}
+
+// MARK: - Emi
+
+@Model
+final class EmiModel {
+    @Attribute(.unique) var id: String
+    var name: String
+    var lender: String
+    var emi: Decimal
+    var balance: Decimal
+    var dueDay: Int
+    var rate: Double
+    var original: Decimal
+    var tenureMonths: Int
+    var accountId: String
+    var generation: UUID
+    var syncUpdatedAt: Date
+
+    init(id: String, name: String, lender: String, emi: Decimal, balance: Decimal,
+         dueDay: Int, rate: Double, original: Decimal, tenureMonths: Int,
+         accountId: String, generation: UUID = UUID(), syncUpdatedAt: Date = .now) {
+        self.id = id
+        self.name = name
+        self.lender = lender
+        self.emi = emi
+        self.balance = balance
+        self.dueDay = dueDay
+        self.rate = rate
+        self.original = original
+        self.tenureMonths = tenureMonths
+        self.accountId = accountId
+        self.generation = generation
+        self.syncUpdatedAt = syncUpdatedAt
+    }
+}
+
+// MARK: - Investment
+
+@Model
+final class InvestmentModel {
+    @Attribute(.unique) var id: String
+    var type: String
+    var title: String
+    var name: String
+    var category: String
+    var kind: String
+    var units: Double
+    var cost: Decimal
+    var value: Decimal
+    var amount: Decimal
+    var date: Date
+    var updated: String
+    var note: String?
+    var accountId: String
+    var transferId: String?
+    var generation: UUID
+    var syncUpdatedAt: Date
+
+    init(id: String, type: String, title: String, name: String, category: String,
+         kind: String, units: Double, cost: Decimal, value: Decimal, amount: Decimal,
+         date: Date, updated: String, note: String? = nil, accountId: String,
+         transferId: String? = nil, generation: UUID = UUID(),
+         syncUpdatedAt: Date = .now) {
+        self.id = id
+        self.type = type
+        self.title = title
+        self.name = name
+        self.category = category
+        self.kind = kind
+        self.units = units
+        self.cost = cost
+        self.value = value
+        self.amount = amount
+        self.date = date
+        self.updated = updated
+        self.note = note
+        self.accountId = accountId
+        self.transferId = transferId
+        self.generation = generation
+        self.syncUpdatedAt = syncUpdatedAt
+    }
+}
+
+// MARK: - Recurring
+
+@Model
+final class RecurringModel {
+    @Attribute(.unique) var id: String
+    var title: String
+    var type: String
+    var categoryId: String
+    var accountId: String
+    var amount: Decimal
+    var frequency: String
+    var interval: Int
+    var dueDay: Int
+    var startDate: Date
+    var endDate: Date?
+    var enabled: Bool
+    var lastPostedDate: Date?
+    var note: String?
+    var generation: UUID
+    var syncUpdatedAt: Date
+
+    init(id: String, title: String, type: String, categoryId: String, accountId: String,
+         amount: Decimal, frequency: String, interval: Int, dueDay: Int,
+         startDate: Date, endDate: Date? = nil, enabled: Bool = true,
+         lastPostedDate: Date? = nil, note: String? = nil,
+         generation: UUID = UUID(), syncUpdatedAt: Date = .now) {
+        self.id = id
+        self.title = title
+        self.type = type
+        self.categoryId = categoryId
+        self.accountId = accountId
+        self.amount = amount
+        self.frequency = frequency
+        self.interval = interval
+        self.dueDay = dueDay
+        self.startDate = startDate
+        self.endDate = endDate
+        self.enabled = enabled
+        self.lastPostedDate = lastPostedDate
+        self.note = note
+        self.generation = generation
+        self.syncUpdatedAt = syncUpdatedAt
+    }
+}
+
+// MARK: - Model container helper
+
+enum LedgerModelContainer {
+    static var schema: Schema {
+        Schema([
+            ProfileModel.self,
+            TransactionModel.self,
+            AccountModel.self,
+            CategoryModel.self,
+            CategoryRuleModel.self,
+            BudgetModel.self,
+            EmiModel.self,
+            InvestmentModel.self,
+            RecurringModel.self,
+        ])
+    }
+
+    static var modelConfiguration: ModelConfiguration {
+        let storeURL = URL(fileURLWithPath: NSHomeDirectory())
+            .appendingPathComponent("Library/Application Support/OfflineLedger/LedgerStore", isDirectory: true)
+        try? FileManager.default.createDirectory(at: storeURL, withIntermediateDirectories: true)
+        return ModelConfiguration(
+            schema: schema,
+            url: storeURL,
+            allowsSave: true,
+            cloudKitDatabase: .automatic
+        )
+    }
+
+    static var modelContainer: ModelContainer {
+        try! ModelContainer(for: schema, configurations: [modelConfiguration])
+    }
+}
