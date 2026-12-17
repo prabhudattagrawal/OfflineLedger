@@ -18,9 +18,14 @@ struct LedgerNativeiOSApp: App {
             .environmentObject(store)
             .environmentObject(auth)
             .task {
-                let container = LedgerModelContainer.modelContainer
-                auth.modelContext = ModelContext(container)
-                await store.startup()
+                do {
+                    let container = try LedgerModelContainer.makeModelContainer()
+                    auth.modelContext = ModelContext(container)
+                    await store.startup()
+                } catch {
+                    // Log error but don't crash - app can still function without SwiftData
+                    print("Failed to create ModelContainer: \(error)")
+                }
             }
         }
     }

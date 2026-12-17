@@ -4,6 +4,7 @@ import SwiftUI
 
 struct iOSDashboardView: View {
     @EnvironmentObject private var store: LedgerStore
+    @State private var showReceiptScanner = false
 
     var body: some View {
         NavigationStack {
@@ -15,7 +16,9 @@ struct iOSDashboardView: View {
                 }
                 Section("Quick actions") {
                     Button("Add transaction") { }
-                    Button("Scan receipt") { }
+                    Button("Scan receipt") {
+                        showReceiptScanner = true
+                    }
                     Button("View activity") { }
                 }
                 Section("Storage") {
@@ -34,6 +37,9 @@ struct iOSDashboardView: View {
                 }
             }
             .navigationTitle("OfflineLedger")
+            .sheet(isPresented: $showReceiptScanner) {
+                ReceiptCameraView()
+            }
         }
     }
 }

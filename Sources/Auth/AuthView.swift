@@ -88,9 +88,9 @@ struct AuthView: View {
 
             do {
                 if createMode {
-                    try auth.createProfile(fullName: fullName, username: username, password: password)
+                    try await auth.createProfile(fullName: fullName, username: username, password: password)
                 } else {
-                    _ = try auth.signIn(username: username, password: password)
+                    _ = try await auth.signIn(username: username, password: password)
                 }
             } catch {
                 if let authError = error as? AuthError {

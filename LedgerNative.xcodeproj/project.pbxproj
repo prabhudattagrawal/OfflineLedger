@@ -24,7 +24,6 @@
 		A10000000000000000000041 /* iOSViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000040 /* iOSViews.swift */; };
 		A10000000000000000000043 /* ReceiptCameraView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000042 /* ReceiptCameraView.swift */; };
 		A10000000000000000000046 /* Vision.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = A10000000000000000000044 /* Vision.framework */; };
-		A10000000000000000000050 /* Info-iOS.plist in Resources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000049 /* Info-iOS.plist */; };
 		A10000000000000000000052 /* LedgerNativeiOSApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000051 /* LedgerNativeiOSApp.swift */; };
 		A1000000000000000000005B /* LedgerStore.swift in Sources (iOS) */ = {isa = PBXBuildFile; fileRef = A10000000000000000000015 /* LedgerStore.swift */; };
 		A1000000000000000000005C /* LedgerViews.swift in Sources (iOS) */ = {isa = PBXBuildFile; fileRef = A10000000000000000000017 /* LedgerViews.swift */; };
@@ -265,7 +264,6 @@
 			isa = PBXResourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
-				A10000000000000000000050 /* Info-iOS.plist in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

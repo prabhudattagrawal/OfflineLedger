@@ -166,11 +166,23 @@ enum LedgerKeychain {
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: service,
             kSecAttrAccount as String: account,
-            kSecValueData as String: data,
         ]
-        // Delete any existing item first
-        SecItemDelete(query as CFDictionary)
-        let status = SecItemAdd(query as CFDictionary, nil)
+        
+        // Try to update existing item first
+        let updateQuery: [String: Any] = query.merging([
+            kSecValueData as String: data
+        ]) { _, new in new }
+        
+        var status = SecItemUpdate(query as CFDictionary, updateQuery as CFDictionary)
+        
+        // If update fails (item doesn't exist), try to add
+        if status == errSecItemNotFound {
+            let addQuery = query.merging([
+                kSecValueData as String: data
+            ]) { _, new in new }
+            status = SecItemAdd(addQuery as CFDictionary, nil)
+        }
+        
         guard status == errSecSuccess else {
             throw LedgerCryptoError.keyMissing
         }

@@ -35,11 +35,9 @@ struct ReceiptCameraView: View {
 
                 Button {
                     Task {
-                        if let image = await cameraViewModel.capturePhoto() {
-                            await cameraViewModel.recognizeReceipt(image: image)
-                            recognizedText = cameraViewModel.recognizedText
-                            showingResult = !recognizedText.isEmpty
-                        }
+                        await cameraViewModel.captureAndRecognize()
+                        recognizedText = cameraViewModel.recognizedText
+                        showingResult = !recognizedText.isEmpty
                     }
                 } label: {
                     RoundedRectangle(cornerRadius: 40)
@@ -155,8 +153,6 @@ final class ReceiptCameraViewModel: ObservableObject {
               let output,
               let connection = output.connection(with: AVMediaType.video),
               connection.isEnabled else { return nil }
-        isBusy = true
-        defer { isBusy = false }
 
         return await withCheckedContinuation { continuation in
             let delegate = PhotoCaptureDelegate { image in
@@ -166,6 +162,14 @@ final class ReceiptCameraViewModel: ObservableObject {
             let settings = AVCapturePhotoSettings()
             output.capturePhoto(with: settings, delegate: delegate)
         }
+    }
+
+    func captureAndRecognize() async {
+        isBusy = true
+        defer { isBusy = false }
+        
+        guard let image = await capturePhoto() else { return }
+        await recognizeReceipt(image: image)
     }
 
     func recognizeReceipt(image: CGImage) async {

@@ -121,7 +121,7 @@ final class AuthManager: ObservableObject {
 
     // MARK: - Sign in
 
-    func signIn(username: String, password: String) throws -> ProfileModel {
+    func signIn(username: String, password: String) async throws -> ProfileModel {
         try validateUsername(username)
         let usernameKey = username.lowercased()
 
@@ -142,11 +142,16 @@ final class AuthManager: ObservableObject {
             throw AuthError.userNotFound
         }
 
-        // Verify password
+        // Verify password (off main actor to avoid UI freeze)
         let storedHash = profile.passwordHash
-        if !storedHash.isEmpty, !AuthPassword.verify(password, against: storedHash) {
-            recordFailure(usernameKey: usernameKey)
-            throw AuthError.wrongPassword
+        if !storedHash.isEmpty {
+            let verified = await Task.detached(priority: .userInitiated) {
+                AuthPassword.verify(password, against: storedHash)
+            }.value
+            if !verified {
+                recordFailure(usernameKey: usernameKey)
+                throw AuthError.wrongPassword
+            }
         }
 
         // Success
@@ -158,7 +163,7 @@ final class AuthManager: ObservableObject {
 
     // MARK: - Create profile
 
-    func createProfile(fullName: String, username: String, password: String) throws -> ProfileModel {
+    func createProfile(fullName: String, username: String, password: String) async throws -> ProfileModel {
         try validateUsername(username)
         try validatePassword(password)
 
@@ -174,7 +179,10 @@ final class AuthManager: ObservableObject {
             throw AuthError.usernameTaken
         }
 
-        let passwordHash = password.isEmpty ? "" : try AuthPassword.hash(password)
+        // Hash password off main actor to avoid UI freeze
+        let passwordHash = password.isEmpty ? "" : try await Task.detached(priority: .userInitiated) {
+            try AuthPassword.hash(password)
+        }.value
         let profile = ProfileModel(
             id: UUID().uuidString,
             fullName: fullName,
@@ -216,7 +224,7 @@ enum AuthPassword {
            let expectedHex = parts[3] as? Substring,
            let expected = Data(hexString: String(expectedHex)) {
             let key = AuthPassword.deriveKey(fromPassword: password, salt: salt, iterations: iterations)
-            return Data(key) == expected
+            return constantTimeEqual(Data(key), expected)
         }
         
         // Legacy fallback: pbkdf2_sha256310000$salt$digest (missing $ after algorithm)
@@ -231,11 +239,20 @@ enum AuthPassword {
                let salt = Data(hexString: saltStr),
                let expected = Data(hexString: digestStr) {
                 let key = AuthPassword.deriveKey(fromPassword: password, salt: salt, iterations: iterations)
-                return Data(key) == expected
+                return constantTimeEqual(Data(key), expected)
             }
         }
         
         return false
+    }
+    
+    private static func constantTimeEqual(_ a: Data, _ b: Data) -> Bool {
+        guard a.count == b.count else { return false }
+        var result: UInt8 = 0
+        for i in 0..<a.count {
+            result |= a[a.startIndex + i] ^ b[b.startIndex + i]
+        }
+        return result == 0
     }
 
     private static func randomSalt(_ count: Int) throws -> Data {

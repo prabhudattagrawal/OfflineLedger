@@ -370,11 +370,7 @@ enum LedgerModelContainer {
         )
     }
 
-    static var modelContainer: ModelContainer {
-        do {
-            return try ModelContainer(for: schema, configurations: [modelConfiguration])
-        } catch {
-            fatalError("Failed to create ModelContainer: \(error)")
-        }
+    static func makeModelContainer() throws -> ModelContainer {
+        return try ModelContainer(for: schema, configurations: [modelConfiguration])
     }
 }
