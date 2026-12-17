@@ -174,7 +174,7 @@ final class AuthManager: ObservableObject {
             throw AuthError.usernameTaken
         }
 
-        let passwordHash = password.isEmpty ? "" : AuthPassword.hash(password)
+        let passwordHash = password.isEmpty ? "" : try AuthPassword.hash(password)
         let profile = ProfileModel(
             id: UUID().uuidString,
             fullName: fullName,
@@ -197,7 +197,8 @@ final class AuthManager: ObservableObject {
 enum AuthPassword {
     static let iterations = 310_000
 
-    static func hash(_ password: String, salt: Data = AuthPassword.randomSalt(16)) -> String {
+    static func hash(_ password: String, salt: Data? = nil) throws -> String {
+        let salt = try salt ?? randomSalt(16)
         let key = AuthPassword.deriveKey(fromPassword: password, salt: salt, iterations: iterations)
         let saltHex = salt.map { String(format: "%02x", $0) }.joined()
         let digestHex = Data(key).map { String(format: "%02x", $0) }.joined()
@@ -219,13 +220,13 @@ enum AuthPassword {
         return Data(key) == expected
     }
 
-    private static func randomSalt(_ count: Int) -> Data {
+    private static func randomSalt(_ count: Int) throws -> Data {
         var bytes = [UInt8](repeating: 0, count: count)
         let result = bytes.withUnsafeMutableBufferPointer {
             SecRandomCopyBytes(kSecRandomDefault, count, $0.baseAddress!)
         }
         guard result == errSecSuccess else {
-            return Data(repeating: 0, count: count)
+            throw AuthError.unknown("Failed to generate random salt.")
         }
         return Data(bytes)
     }

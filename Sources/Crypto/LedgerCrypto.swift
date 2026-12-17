@@ -1,6 +1,7 @@
 import CryptoKit
 import Foundation
 import CommonCrypto
+import Security
 
 // MARK: - Encryption envelope format: LEDGER-ENC-1
 // [ENCRYPTED_MAGIC (12 bytes)][nonce (12 bytes)][ciphertext || GCM tag (16 bytes)]
@@ -84,8 +85,15 @@ enum LedgerCrypto {
 
     /// Wrap a data key with a profile password. Returns JSON wrapper payload.
     static func wrapDataKey(_ dataKey: SymmetricKey, password: String, profileId: String) throws -> [String: String] {
-        // 16 random bytes for the PBKDF2 salt, derived from a random key
-        let saltData = SymmetricKey(size: SymmetricKeySize.bits128).rawBytes
+        // 16 random bytes for the PBKDF2 salt
+        var saltBytes = [UInt8](repeating: 0, count: 16)
+        let result = saltBytes.withUnsafeMutableBufferPointer {
+            SecRandomCopyBytes(kSecRandomDefault, 16, $0.baseAddress!)
+        }
+        guard result == errSecSuccess else {
+            throw LedgerCryptoError.keyMissing
+        }
+        let saltData = Data(saltBytes)
         let kek = try deriveKEK(password: password, salt: saltData)
         let sealed = try AES.GCM.seal(dataKey.rawBytes, using: kek, authenticating: Data(profileId.utf8))
         return [
@@ -142,5 +150,59 @@ extension SymmetricKey {
 extension AES.GCM.Nonce {
     var data: Data {
         withUnsafeBytes { Data($0) }
+    }
+}
+
+// MARK: - Keychain storage for data key
+
+enum LedgerKeychain {
+    static let service = "com.malhuwan.offlineledger"
+    static let account = "ledger-data-key"
+
+    /// Store the data key in the Keychain.
+    static func save(_ key: SymmetricKey) throws {
+        let data = key.rawBytes
+        let query: [String: Any] = [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: service,
+            kSecAttrAccount as String: account,
+            kSecValueData as String: data,
+        ]
+        // Delete any existing item first
+        SecItemDelete(query as CFDictionary)
+        let status = SecItemAdd(query as CFDictionary, nil)
+        guard status == errSecSuccess else {
+            throw LedgerCryptoError.keyMissing
+        }
+    }
+
+    /// Load the data key from the Keychain.
+    static func load() throws -> SymmetricKey? {
+        let query: [String: Any] = [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: service,
+            kSecAttrAccount as String: account,
+            kSecReturnData as String: true,
+            kSecMatchLimit as String: kSecMatchLimitOne,
+        ]
+        var item: CFTypeRef?
+        let status = SecItemCopyMatching(query as CFDictionary, &item)
+        if status == errSecItemNotFound {
+            return nil
+        }
+        guard status == errSecSuccess, let data = item as? Data else {
+            throw LedgerCryptoError.keyMissing
+        }
+        return SymmetricKey(data: data)
+    }
+
+    /// Delete the data key from the Keychain.
+    static func delete() throws {
+        let query: [String: Any] = [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: service,
+            kSecAttrAccount as String: account,
+        ]
+        SecItemDelete(query as CFDictionary)
     }
 }

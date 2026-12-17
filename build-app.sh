@@ -114,3 +114,34 @@ test -x "$APP/Contents/Resources/Python3.framework/Versions/3.9/bin/python3"
 test -d "$APP/Contents/Resources/Runtime/site-packages/pyarrow"
 
 echo "Installed and verified $APP"
+
+# Build iOS target for iPhone
+IOS_APP="$DESTINATION/OfflineLedger-iOS.app"
+IOS_PRODUCT="$ROOT/build/DerivedData/Build/Products/Release-iphoneos/LedgerNativeiOS.app"
+
+echo "Building iOS target..."
+/usr/bin/xcodebuild \
+  -project "$ROOT/LedgerNative.xcodeproj" \
+  -scheme LedgerNativeiOS \
+  -configuration Release \
+  -sdk iphoneos \
+  -derivedDataPath "$ROOT/build/DerivedData" \
+  CODE_SIGNING_ALLOWED=NO \
+  IPHONEOS_DEPLOYMENT_TARGET=26.0 \
+  build
+
+if [ -d "$IOS_PRODUCT" ]; then
+  /bin/mkdir -p "$DESTINATION"
+  /bin/rm -rf "$IOS_APP"
+  /usr/bin/ditto "$IOS_PRODUCT" "$IOS_APP"
+  /usr/libexec/PlistBuddy -c "Set :CFBundleName OfflineLedger" "$IOS_APP/Contents/Info.plist"
+  /usr/libexec/PlistBuddy -c "Set :CFBundleDisplayName OfflineLedger" "$IOS_APP/Contents/Info.plist"
+  /usr/libexec/PlistBuddy -c "Set :CFBundleIdentifier com.malhuwan.offlineledger" "$IOS_APP/Contents/Info.plist"
+  /usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString $APP_VERSION" "$IOS_APP/Contents/Info.plist"
+  /usr/libexec/PlistBuddy -c "Set :CFBundleVersion $APP_BUILD" "$IOS_APP/Contents/Info.plist"
+  /usr/bin/codesign --force --deep --sign - "$IOS_APP"
+  /usr/bin/codesign --verify --deep --strict "$IOS_APP"
+  echo "Installed and verified $IOS_APP"
+else
+  echo "warning: Xcode did not produce LedgerNativeiOS.app for iOS target." >&2
+fi

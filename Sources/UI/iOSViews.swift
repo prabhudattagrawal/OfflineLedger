@@ -4,6 +4,7 @@ import SwiftUI
 
 struct iOSSettingsView: View {
     @EnvironmentObject private var store: LedgerStore
+    @EnvironmentObject private var auth: AuthManager
 
     var body: some View {
         List {
@@ -22,7 +23,7 @@ struct iOSSettingsView: View {
             }
             Section {
                 Button("Sign out", role: .destructive) {
-                    Task { }
+                    Task { auth.signOut() }
                 }
             } header: {
                 Text("Profile")

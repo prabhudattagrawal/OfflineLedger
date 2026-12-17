@@ -370,6 +370,10 @@ enum LedgerModelContainer {
     }
 
     static var modelContainer: ModelContainer {
-        try! ModelContainer(for: schema, configurations: [modelConfiguration])
+        do {
+            return try ModelContainer(for: schema, configurations: [modelConfiguration])
+        } catch {
+            fatalError("Failed to create ModelContainer: \(error)")
+        }
     }
 }

@@ -10,7 +10,7 @@ struct LedgerNativeiOSApp: App {
         WindowGroup {
             Group {
                 if auth.isSignedIn {
-                    iOSSettingsView()
+                    iOSDashboardView()
                 } else {
                     AuthView()
                 }

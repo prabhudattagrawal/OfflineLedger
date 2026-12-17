@@ -51,12 +51,20 @@ final class LedgerStore: ObservableObject {
                     throw LedgerError.message("Could not prepare Ledger’s private data engine. Check internet access and retry.")
                 }
             }
-            #endif
             _ = try Self.bridge(["action": "profiles"])
             _ = try? Self.bridge(["action": "maintenance"])
+            #else
+            // iOS: no Python bridge; use CloudKit sync instead
+            status = "Sign in to Ledger"
+            #endif
             status = "Sign in to Ledger"
         } catch {
+            #if os(iOS)
+            // On iOS, bridge errors are expected - use CloudKit instead
+            status = "Sign in to Ledger"
+            #else
             errorMessage = error.localizedDescription
+            #endif
         }
     }
 

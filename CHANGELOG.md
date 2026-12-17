@@ -2,6 +2,28 @@
 
 All notable changes to OfflineLedger are documented here.
 
+## [1.4.7] - 2026-12-18: Bugfix release
+
+### Fixed
+
+- Password hash format now matches Python engine (`pbkdf2_sha256$iterations$salt_hex$digest_hex`)
+- `AuthPassword.verify()` correctly parses `$`-separated hash
+- `AuthManager.signIn()`/`createProfile()` implemented against SwiftData store
+- Camera `CGImage` creation via `CIImage` + `CIContext` (was crashing on capture)
+- Vision `VNRecognizeTextRequest` API (was using nonexistent `VNRecognizeDocumentsRequest`)
+- `PhotoCaptureDelegate` race condition fixed with `withCheckedContinuation`
+- `CIContext` reused instead of created per capture
+- CloudKit `fetchChanges()` now returns proper change token for incremental sync
+- Added `CKRecord` → model converters for categoryRule, budget, emi, investment, recurring
+- `LedgerStore` macOS-only code (Process, NSSavePanel, NSOpenPanel) guarded with `#if os(macOS)`
+- `LedgerViews.swift` entirely wrapped in `#if os(macOS)`
+- `ReceiptSupport.swift` PDFKit/Tesseract guarded for macOS-only
+- `AuthView` compiler diagnostic bug resolved
+- `Color.ledgerAccent` redeclaration removed
+- `iOSViews.swift` `auth` environment object added
+- `Keychain` storage added for data key (LedgerKeychain)
+- iOS dual-target Xcode project with `LedgerNativeiOSApp.swift` and `Info-iOS.plist`
+
 ## [1.4.6] - 2026-12-18: M6 — Foundation Models iOS field fill + iOS dual-target setup
 
 ### Added

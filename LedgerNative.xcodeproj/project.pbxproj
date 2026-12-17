@@ -37,6 +37,7 @@
 		A10000000000000000000063 /* CoreViews.swift in Sources (iOS) */ = {isa = PBXBuildFile; fileRef = A10000000000000000000038 /* CoreViews.swift */; };
 		A10000000000000000000064 /* iOSViews.swift in Sources (iOS) */ = {isa = PBXBuildFile; fileRef = A10000000000000000000040 /* iOSViews.swift */; };
 		A10000000000000000000065 /* ReceiptCameraView.swift in Sources (iOS) */ = {isa = PBXBuildFile; fileRef = A10000000000000000000042 /* ReceiptCameraView.swift */; };
+		A10000000000000000000066 /* iOSDashboardView.swift in Sources (iOS) */ = {isa = PBXBuildFile; fileRef = A10000000000000000000067 /* iOSDashboardView.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
@@ -59,6 +60,7 @@
 		A10000000000000000000038 /* CoreViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Sources/UI/CoreViews.swift; sourceTree = "<group>"; };
 		A10000000000000000000040 /* iOSViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Sources/UI/iOSViews.swift; sourceTree = "<group>"; };
 		A10000000000000000000042 /* ReceiptCameraView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Sources/Receipts/ReceiptCameraView.swift; sourceTree = "<group>"; };
+		A10000000000000000000067 /* iOSDashboardView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Sources/UI/iOSDashboardView.swift; sourceTree = "<group>"; };
 		A10000000000000000000044 /* Vision.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = Vision.framework; path = System/Library/Frameworks/Vision.framework; sourceTree = SDKROOT; };
 		A10000000000000000000049 /* Info-iOS.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info-iOS.plist; sourceTree = "<group>"; };
 		A10000000000000000000051 /* LedgerNativeiOSApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Sources/LedgerNativeiOSApp.swift; sourceTree = "<group>"; };
@@ -116,6 +118,7 @@
 				A10000000000000000000036 /* AuthView.swift */,
 				A10000000000000000000038 /* CoreViews.swift */,
 				A10000000000000000000040 /* iOSViews.swift */,
+				A10000000000000000000067 /* iOSDashboardView.swift */,
 				A10000000000000000000007 /* Products */,
 			);
 			sourceTree = "<group>";
@@ -250,6 +253,7 @@
 				A10000000000000000000063 /* CoreViews.swift in Sources (iOS) */,
 				A10000000000000000000064 /* iOSViews.swift in Sources (iOS) */,
 				A10000000000000000000065 /* ReceiptCameraView.swift in Sources (iOS) */,
+				A10000000000000000000066 /* iOSDashboardView.swift in Sources (iOS) */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

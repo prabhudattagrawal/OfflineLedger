@@ -195,6 +195,7 @@ final class ReceiptCameraViewModel: ObservableObject {
 // MARK: - Photo capture delegate
 
 final class PhotoCaptureDelegate: NSObject, AVCapturePhotoCaptureDelegate {
+    private static let ciContext = CIContext()
     private var continuation: ((CGImage?) -> Void)?
 
     init(completion: @escaping (CGImage?) -> Void) {
@@ -206,11 +207,12 @@ final class PhotoCaptureDelegate: NSObject, AVCapturePhotoCaptureDelegate {
                      error: Error?) {
         guard let imageData = photo.fileDataRepresentation(),
               let ciImage = CIImage(data: imageData),
-              let cgImage = CIContext().createCGImage(ciImage, from: ciImage.extent) else {
+              let cgImage = PhotoCaptureDelegate.ciContext.createCGImage(ciImage, from: ciImage.extent) else {
             continuation?(nil)
             return
         }
         continuation?(cgImage)
+        self.continuation = nil
     }
 }
 
