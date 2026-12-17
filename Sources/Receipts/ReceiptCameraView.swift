@@ -205,14 +205,26 @@ final class PhotoCaptureDelegate: NSObject, AVCapturePhotoCaptureDelegate {
     func photoOutput(_ output: AVCapturePhotoOutput,
                      didFinishProcessingPhoto photo: AVCapturePhoto,
                      error: Error?) {
-        guard let imageData = photo.fileDataRepresentation(),
+        guard error == nil,
+              let imageData = photo.fileDataRepresentation(),
               let ciImage = CIImage(data: imageData),
               let cgImage = PhotoCaptureDelegate.ciContext.createCGImage(ciImage, from: ciImage.extent) else {
             continuation?(nil)
+            self.continuation = nil
             return
         }
         continuation?(cgImage)
         self.continuation = nil
+    }
+
+    func photoOutput(_ output: AVCapturePhotoOutput,
+                     didFinishCaptureFor resolvedSettings: AVCaptureResolvedPhotoSettings,
+                     error: Error?) {
+        // Resume with nil if capture failed and processing callback never fired
+        if let continuation = continuation, error != nil {
+            continuation(nil)
+            self.continuation = nil
+        }
     }
 }
 

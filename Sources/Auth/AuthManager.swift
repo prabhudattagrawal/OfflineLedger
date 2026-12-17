@@ -206,18 +206,36 @@ enum AuthPassword {
     }
 
     static func verify(_ password: String, against storedHash: String) -> Bool {
+        // Try new format: pbkdf2_sha256$iterations$salt$digest
         let parts = storedHash.split(separator: "$", omittingEmptySubsequences: false)
-        guard parts.count == 4,
-              parts[0] == "pbkdf2_sha256",
-              let iterations = Int(parts[1]),
-              let saltHex = parts[2] as? Substring,
-              let salt = Data(hexString: String(saltHex)),
-              let expectedHex = parts[3] as? Substring,
-              let expected = Data(hexString: String(expectedHex)) else {
-            return false
+        if parts.count == 4,
+           parts[0] == "pbkdf2_sha256",
+           let iterations = Int(parts[1]),
+           let saltHex = parts[2] as? Substring,
+           let salt = Data(hexString: String(saltHex)),
+           let expectedHex = parts[3] as? Substring,
+           let expected = Data(hexString: String(expectedHex)) {
+            let key = AuthPassword.deriveKey(fromPassword: password, salt: salt, iterations: iterations)
+            return Data(key) == expected
         }
-        let key = AuthPassword.deriveKey(fromPassword: password, salt: salt, iterations: iterations)
-        return Data(key) == expected
+        
+        // Legacy fallback: pbkdf2_sha256310000$salt$digest (missing $ after algorithm)
+        if storedHash.hasPrefix("pbkdf2_sha256"),
+           let iterationsRange = storedHash.range(of: "$"),
+           let digestRange = storedHash.range(of: "$", range: iterationsRange.upperBound..<storedHash.endIndex) {
+            let iterationsStr = String(storedHash[storedHash.index(storedHash.startIndex, offsetBy: 13)..<iterationsRange.lowerBound])
+            let saltStr = String(storedHash[iterationsRange.upperBound..<digestRange.lowerBound])
+            let digestStr = String(storedHash[digestRange.upperBound...])
+            
+            if let iterations = Int(iterationsStr),
+               let salt = Data(hexString: saltStr),
+               let expected = Data(hexString: digestStr) {
+                let key = AuthPassword.deriveKey(fromPassword: password, salt: salt, iterations: iterations)
+                return Data(key) == expected
+            }
+        }
+        
+        return false
     }
 
     private static func randomSalt(_ count: Int) throws -> Data {

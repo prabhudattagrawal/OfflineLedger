@@ -70,11 +70,12 @@ private extension EnvironmentValues {
 
 struct LedgerRootView: View {
     @EnvironmentObject private var store: LedgerStore
+    @EnvironmentObject private var auth: AuthManager
     @State private var selection: LedgerPage? = .overview
 
     var body: some View {
         Group {
-            if store.signedIn {
+            if store.signedIn || auth.isSignedIn {
                 NavigationSplitView {
                     List {
                         Section("Ledger") {
