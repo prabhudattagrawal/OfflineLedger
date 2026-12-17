@@ -1,6 +1,7 @@
 import SwiftUI
 import AVFoundation
 import Vision
+import CoreImage
 
 // MARK: - Receipt camera capture view (iOS)
 
@@ -33,7 +34,13 @@ struct ReceiptCameraView: View {
                 Spacer().frame(height: 30)
 
                 Button {
-                    Task { await cameraViewModel.capturePhoto() }
+                    Task {
+                        if let image = await cameraViewModel.capturePhoto() {
+                            await cameraViewModel.recognizeReceipt(image: image)
+                            recognizedText = cameraViewModel.recognizedText
+                            showingResult = !recognizedText.isEmpty
+                        }
+                    }
                 } label: {
                     RoundedRectangle(cornerRadius: 40)
                         .fill(Color.white)
@@ -65,12 +72,6 @@ struct ReceiptCameraView: View {
                     showingResult = false
                     dismiss()
                 }
-            }
-        }
-        .onChange(of: cameraViewModel.recognizedText) { _, newValue in
-            if !newValue.isEmpty {
-                recognizedText = newValue
-                showingResult = true
             }
         }
     }
@@ -148,24 +149,25 @@ final class ReceiptCameraViewModel: ObservableObject {
         session.stopRunning()
     }
 
-    func capturePhoto() async {
-        guard let output, let connection = output.connection(for: .video),
-              connection.isEnabled else { return }
+    func capturePhoto() async -> CGImage? {
+        guard !isBusy,
+              let output,
+              let connection = output.connection(for: .video),
+              connection.isEnabled else { return nil }
         isBusy = true
 
-        let delegate = PhotoCaptureDelegate { [weak self] image in
-            Task { @MainActor in
-                await self?.recognizeReceipt(image: image)
-                self?.isBusy = false
+        return await withCheckedContinuation { continuation in
+            let delegate = PhotoCaptureDelegate { image in
+                continuation.resume(returning: image)
             }
+            self.photoDelegate = delegate
+            let settings = AVCapturePhotoSettings()
+            output.capturePhoto(with: settings, delegate: delegate)
         }
-        self.photoDelegate = delegate
-
-        let settings = AVCapturePhotoSettings()
-        output.capturePhoto(with: settings, delegate: delegate)
     }
 
     private func recognizeReceipt(image: CGImage) async {
+        defer { isBusy = false }
         let request = VNRecognizeDocumentsRequest()
         request.recognitionLevel = .accurate
         request.usesLanguageCorrection = true
@@ -188,6 +190,10 @@ final class ReceiptCameraViewModel: ObservableObject {
             recognizedText = "OCR failed: \(error.localizedDescription)"
         }
     }
+
+    deinit {
+        stop()
+    }
 }
 
 // MARK: - Photo capture delegate
@@ -203,11 +209,12 @@ final class PhotoCaptureDelegate: NSObject, AVCapturePhotoCaptureDelegate {
                      didFinishProcessingPhoto photo: AVCapturePhoto,
                      error: Error?) {
         guard let imageData = photo.fileDataRepresentation(),
-              let image = CGImage(imageData: imageData as CFData, source: nil, options: nil) else {
+              let ciImage = CIImage(data: imageData),
+              let cgImage = CIContext().createCGImage(ciImage, from: ciImage.extent) else {
             continuation?(CGImage())
             return
         }
-        continuation?(image)
+        continuation?(cgImage)
     }
 }
 

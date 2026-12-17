@@ -1,16 +1,30 @@
 import SwiftUI
+import SwiftData
 
 @main
 struct LedgerNativeApp: App {
     @StateObject private var store = LedgerStore()
+    @StateObject private var auth = AuthManager()
     @AppStorage("ledger.appearance") private var appearance = "system"
 
     var body: some Scene {
         WindowGroup("OfflineLedger") {
-            LedgerRootView()
-                .environmentObject(store)
-                .task { await store.startup() }
-                .preferredColorScheme(colorScheme)
+            Group {
+                if auth.isSignedIn {
+                    LedgerRootView()
+                } else {
+                    AuthView()
+                }
+            }
+            .environmentObject(store)
+            .environmentObject(auth)
+            .task {
+                // Inject SwiftData model context into AuthManager for sign-in/create.
+                let container = LedgerModelContainer.modelContainer
+                auth.modelContext = ModelContext(container)
+                await store.startup()
+            }
+            .preferredColorScheme(colorScheme)
         }
         .defaultSize(width: 1280, height: 850)
         .windowResizability(.contentMinSize)

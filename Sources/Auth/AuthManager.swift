@@ -2,6 +2,7 @@ import Foundation
 import CryptoKit
 import Security
 import CommonCrypto
+import SwiftData
 
 // MARK: - Authentication errors
 
@@ -24,6 +25,9 @@ enum AuthError: Error {
 final class AuthManager: ObservableObject {
     static let shared = AuthManager()
 
+    // Injected by the app entry point (LedgerNativeApp)
+    var modelContext: ModelContext?
+
     // Session
     @Published var currentProfileID: String?
     @Published var sessionStart: Date?
@@ -35,7 +39,7 @@ final class AuthManager: ObservableObject {
     let loginMaxFailures = 5
     let loginWindowSeconds: TimeInterval = 15 * 60 // 15 minutes
 
-    private init() {}
+    init() {}
 
     // MARK: - Validation
 
@@ -125,17 +129,66 @@ final class AuthManager: ObservableObject {
             throw AuthError.profileLocked
         }
 
-        // Look up profile (in production, this queries SwiftData/CloudKit)
-        // For now, this is a placeholder that the store layer implements.
-        throw AuthError.userNotFound
+        guard let context = modelContext else {
+            throw AuthError.unknown("Data store not initialized.")
+        }
+
+        // Look up profile by usernameKey
+        let descriptor = FetchDescriptor<ProfileModel>(
+            predicate: #Predicate { $0.usernameKey == usernameKey }
+        )
+        guard let profile = try context.fetch(descriptor).first else {
+            recordFailure(usernameKey: usernameKey)
+            throw AuthError.userNotFound
+        }
+
+        // Verify password
+        let storedHash = profile.passwordHash
+        if !storedHash.isEmpty, !AuthPassword.verify(password, against: storedHash) {
+            recordFailure(usernameKey: usernameKey)
+            throw AuthError.wrongPassword
+        }
+
+        // Success
+        resetFailures(usernameKey: usernameKey)
+        currentProfileID = profile.id
+        sessionStart = .now
+        return profile
     }
 
     // MARK: - Create profile
 
-    func createProfile(fullName: String, username: String, password: String) throws {
+    func createProfile(fullName: String, username: String, password: String) throws -> ProfileModel {
         try validateUsername(username)
         try validatePassword(password)
-        // Profile creation is handled by the data store layer.
+
+        guard let context = modelContext else {
+            throw AuthError.unknown("Data store not initialized.")
+        }
+
+        let usernameKey = username.lowercased()
+        let existing = try context.fetch(FetchDescriptor<ProfileModel>(
+            predicate: #Predicate { $0.usernameKey == usernameKey }
+        ))
+        guard existing.isEmpty else {
+            throw AuthError.usernameTaken
+        }
+
+        let passwordHash = password.isEmpty ? "" : AuthPassword.hash(password)
+        let profile = ProfileModel(
+            id: UUID().uuidString,
+            fullName: fullName,
+            username: username,
+            usernameKey: usernameKey,
+            createdAt: Date().formatted(.dateTime.year().month().day()),
+            passwordHash: passwordHash
+        )
+        context.insert(profile)
+        try context.save()
+
+        currentProfileID = profile.id
+        sessionStart = .now
+        return profile
     }
 }
 
@@ -146,18 +199,20 @@ enum AuthPassword {
 
     static func hash(_ password: String, salt: Data = AuthPassword.randomSalt(16)) -> String {
         let key = AuthPassword.deriveKey(fromPassword: password, salt: salt, iterations: iterations)
-        let saltB64 = salt.base64EncodedString()
-        let digestB64 = Data(key).base64EncodedString()
-        return "pbkdf2_sha256\(iterations)\(saltB64)\(digestB64)"
+        let saltHex = salt.map { String(format: "%02x", $0) }.joined()
+        let digestHex = Data(key).map { String(format: "%02x", $0) }.joined()
+        return "pbkdf2_sha256\(iterations)$\(saltHex)$\(digestHex)"
     }
 
     static func verify(_ password: String, against storedHash: String) -> Bool {
-        let parts = storedHash.split(separator: "$", maxSplits: 3, omittingEmptySubsequences: false)
+        let parts = storedHash.split(separator: "$", omittingEmptySubsequences: false)
         guard parts.count == 4,
               parts[0] == "pbkdf2_sha256",
               let iterations = Int(parts[1]),
-              let salt = Data(base64Encoded: String(parts[2])),
-              let expected = Data(base64Encoded: String(parts[3])) else {
+              let saltHex = parts[2] as? Substring,
+              let salt = Data(hexString: String(saltHex)),
+              let expectedHex = parts[3] as? Substring,
+              let expected = Data(hexString: String(expectedHex)) else {
             return false
         }
         let key = AuthPassword.deriveKey(fromPassword: password, salt: salt, iterations: iterations)
@@ -166,7 +221,12 @@ enum AuthPassword {
 
     private static func randomSalt(_ count: Int) -> Data {
         var bytes = [UInt8](repeating: 0, count: count)
-        _ = bytes.withUnsafeMutableBufferPointer { SecRandomCopyBytes(kSecRandomDefault, count, $0.baseAddress!) }
+        let result = bytes.withUnsafeMutableBufferPointer {
+            SecRandomCopyBytes(kSecRandomDefault, count, $0.baseAddress!)
+        }
+        guard result == errSecSuccess else {
+            return Data(repeating: 0, count: count)
+        }
         return Data(bytes)
     }
 
@@ -190,5 +250,25 @@ enum AuthPassword {
             }
         }
         return Data(derived)
+    }
+}
+
+// MARK: - Data hex helpers
+
+extension Data {
+    init?(hexString: String) {
+        let len = hexString.count / 2
+        var data = Data(capacity: len)
+        for i in 0..<len {
+            let j = hexString.index(hexString.startIndex, offsetBy: i * 2)
+            let k = hexString.index(j, offsetBy: 2)
+            let byte = hexString[j..<k]
+            if let b = UInt8(byte, radix: 16) {
+                data.append(b)
+            } else {
+                return nil
+            }
+        }
+        self = data
     }
 }
