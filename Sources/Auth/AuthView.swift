@@ -25,10 +25,12 @@ struct AuthView: View {
             Form {
                 if createMode {
                     TextField("Full name", text: $fullName)
+                        .autocapitalization(.none)
                         .onSubmit { attempt() }
                 }
                 TextField("Username", text: $username)
                     .textContentType(.username)
+                    .autocapitalization(.none)
                     .autocorrectionDisabled()
                     .onSubmit { attempt() }
                 SecureField(createMode ? "Password (unlocks on other Macs)" : "Password (if set)", text: $password)
