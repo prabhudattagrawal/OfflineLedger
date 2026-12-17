@@ -2,6 +2,16 @@
 
 All notable changes to OfflineLedger are documented here.
 
+## [1.4.4] - 2026-12-18: M4 — iOS SwiftUI core UI
+
+### Added
+
+- `iOSSettingsView`: shared SwiftUI settings screen (account, storage, profile,
+  about).
+- `CoreViews.swift`: shared iOS helper functions (money formatting, amount
+  parsing, string coercion).
+- iOS UI infrastructure added to `LedgerNative.xcodeproj`.
+
 ## [1.4.3] - 2026-12-18: M3 — iOS sign-in / create profile + auth
 
 ### Added

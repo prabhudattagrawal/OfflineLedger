@@ -20,6 +20,8 @@
 		A10000000000000000000033 /* Security.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = A10000000000000000000032 /* Security.framework */; };
 		A10000000000000000000035 /* AuthManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000034 /* AuthManager.swift */; };
 		A10000000000000000000037 /* AuthView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000036 /* AuthView.swift */; };
+		A10000000000000000000039 /* CoreViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000038 /* CoreViews.swift */; };
+		A10000000000000000000041 /* iOSViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000040 /* iOSViews.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
@@ -38,6 +40,8 @@
 		A10000000000000000000032 /* Security.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = Security.framework; path = System/Library/Frameworks/Security.framework; sourceTree = SDKROOT; };
 		A10000000000000000000034 /* AuthManager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Sources/Auth/AuthManager.swift; sourceTree = "<group>"; };
 		A10000000000000000000036 /* AuthView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Sources/Auth/AuthView.swift; sourceTree = "<group>"; };
+		A10000000000000000000038 /* CoreViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Sources/UI/CoreViews.swift; sourceTree = "<group>"; };
+		A10000000000000000000040 /* iOSViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Sources/UI/iOSViews.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -72,6 +76,8 @@
 				A10000000000000000000032 /* Security.framework */,
 				A10000000000000000000034 /* AuthManager.swift */,
 				A10000000000000000000036 /* AuthView.swift */,
+				A10000000000000000000038 /* CoreViews.swift */,
+				A10000000000000000000040 /* iOSViews.swift */,
 				A10000000000000000000007 /* Products */,
 			);
 			sourceTree = "<group>";
@@ -160,6 +166,8 @@
 				A10000000000000000000031 /* CloudKitSync.swift in Sources */,
 				A10000000000000000000035 /* AuthManager.swift in Sources */,
 				A10000000000000000000037 /* AuthView.swift in Sources */,
+				A10000000000000000000039 /* CoreViews.swift in Sources */,
+				A10000000000000000000041 /* iOSViews.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
