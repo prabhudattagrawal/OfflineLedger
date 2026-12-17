@@ -2,6 +2,17 @@
 
 All notable changes to OfflineLedger are documented here.
 
+## [1.4.3] - 2026-12-18: M3 — iOS sign-in / create profile + auth
+
+### Added
+
+- `AuthManager`: sign-in, profile creation, username/password validation,
+  PBKDF2-SHA256 password hashing (310k iterations, matching Python engine),
+  session timeout (12 hours), login failure lockout (5 failures / 15 min).
+- `AuthView`: shared SwiftUI sign-in / create profile form with password
+  field clarified for cross-device unlock.
+- `AuthPassword`: password hash verification compatible with `ledger_engine.py`.
+
 ## [1.4.2] - 2026-12-18: M2 — CloudKit sync container
 
 ### Added

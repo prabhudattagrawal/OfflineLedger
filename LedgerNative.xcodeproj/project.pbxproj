@@ -17,6 +17,9 @@
 		A10000000000000000000026 /* SwiftData.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = A10000000000000000000027 /* SwiftData.framework */; };
 		A10000000000000000000029 /* CloudKit.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = A10000000000000000000028 /* CloudKit.framework */; };
 		A10000000000000000000031 /* CloudKitSync.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000030 /* CloudKitSync.swift */; };
+		A10000000000000000000033 /* Security.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = A10000000000000000000032 /* Security.framework */; };
+		A10000000000000000000035 /* AuthManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000034 /* AuthManager.swift */; };
+		A10000000000000000000037 /* AuthView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000036 /* AuthView.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
@@ -32,6 +35,9 @@
 		A10000000000000000000027 /* SwiftData.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = SwiftData.framework; path = System/Library/Frameworks/SwiftData.framework; sourceTree = SDKROOT; };
 		A10000000000000000000028 /* CloudKit.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = CloudKit.framework; path = System/Library/Frameworks/CloudKit.framework; sourceTree = SDKROOT; };
 		A10000000000000000000030 /* CloudKitSync.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Sources/Sync/CloudKitSync.swift; sourceTree = "<group>"; };
+		A10000000000000000000032 /* Security.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = Security.framework; path = System/Library/Frameworks/Security.framework; sourceTree = SDKROOT; };
+		A10000000000000000000034 /* AuthManager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Sources/Auth/AuthManager.swift; sourceTree = "<group>"; };
+		A10000000000000000000036 /* AuthView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Sources/Auth/AuthView.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -42,6 +48,7 @@
 				A10000000000000000000024 /* CryptoKit.framework in Frameworks */,
 				A10000000000000000000026 /* SwiftData.framework in Frameworks */,
 				A10000000000000000000029 /* CloudKit.framework in Frameworks */,
+				A10000000000000000000033 /* Security.framework in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -62,6 +69,9 @@
 				A10000000000000000000025 /* CryptoKit.framework */,
 				A10000000000000000000027 /* SwiftData.framework */,
 				A10000000000000000000028 /* CloudKit.framework */,
+				A10000000000000000000032 /* Security.framework */,
+				A10000000000000000000034 /* AuthManager.swift */,
+				A10000000000000000000036 /* AuthView.swift */,
 				A10000000000000000000007 /* Products */,
 			);
 			sourceTree = "<group>";
@@ -148,6 +158,8 @@
 				A10000000000000000000021 /* LedgerModels.swift in Sources */,
 				A10000000000000000000023 /* LedgerCrypto.swift in Sources */,
 				A10000000000000000000031 /* CloudKitSync.swift in Sources */,
+				A10000000000000000000035 /* AuthManager.swift in Sources */,
+				A10000000000000000000037 /* AuthView.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
