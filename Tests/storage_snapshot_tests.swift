@@ -1311,7 +1311,7 @@ struct StorageSnapshotTests {
                 let phoneEMIs = try phoneContext.fetch(FetchDescriptor<TransactionModel>(
                     predicate: #Predicate { $0.id == "mac-emi" }
                 ))
-                let tombstoneTime = "2026-12-18T09:00:00Z"
+                let tombstoneTime = LedgerDate.timestampString(from: .now)
                 for transaction in phoneEMIs {
                     transaction.deletedAt = tombstoneTime
                     transaction.updatedAt = tombstoneTime
