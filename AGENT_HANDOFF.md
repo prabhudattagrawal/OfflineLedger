@@ -27,7 +27,7 @@ OfflineLedger is a dual-target SwiftUI app:
 - Platform-specific UI is guarded with `#if os(macOS)` / `#if os(iOS)`.
 - Minimum deployment target: macOS 26.0 and iOS 26.0.
 - No localhost HTTP server and no URLSession-based ledger backend.
-- The legacy Python/Parquet runtime is no longer used by the native app. Legacy Python files remain in the repository history/tree but are not part of the current build.
+- The legacy Python/Parquet runtime is no longer used by the native app. Its files were removed after 1.4.9; tag `v1.4.9` still has them, including the only code that reads 1.4.0 Parquet data.
 
 The app stores data locally with SwiftData at:
 
@@ -345,9 +345,8 @@ Then install/launch through Xcode, `devicectl`, or the user’s preferred flow. 
 
 ## 8. Known limitations and dormant code
 
-- iCloud sync has not been tested with a real team or iCloud account. `OfflineLedger.entitlements` is empty and unused.
+- iCloud sync has not been tested with a real team or iCloud account.
 - `wrapDataKey`, `unwrapDataKey`, and `LedgerKeychain` are not used by the current profile-password flow. They are bounded and tested, but still dormant.
-- Legacy Python files remain in the repository tree but are excluded from the native build.
 - The standalone test suite does not directly exercise a SwiftData save failure rollback path because injecting a fetch/save failure is awkward. The code path is wrapped in rollback protection.
 - Transaction dates are date-only by design; a separate optional `time` field exists. Account opening dates, investment dates, and recurring dates are also date-only.
 - The `InvestmentModel` property rename migrates in place. The test suite covers on-disk stores with the M7 (`updated`) and M8 (`investmentUpdated`) schemas. There is no legacy Parquet migration.

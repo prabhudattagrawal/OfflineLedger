@@ -131,11 +131,6 @@ if [ -d "$STAGED_APP/Contents/Resources/Tesseract" ]; then
   test -x "$STAGED_APP/Contents/Resources/Tesseract/bin/tesseract"
   test -s "$STAGED_APP/Contents/Resources/Tesseract/tessdata/eng.traineddata"
 fi
-test ! -e "$STAGED_APP/Contents/Resources/Python3.framework"
-test ! -e "$STAGED_APP/Contents/Resources/Runtime"
-test ! -e "$STAGED_APP/Contents/Resources/LedgerRuntime"
-test ! -e "$STAGED_APP/Contents/Resources/native-bridge.py"
-test ! -e "$STAGED_APP/Contents/Resources/setup-private-runtime.sh"
 
 swap_staged_app "$STAGED_APP" "$APP"
 /bin/rm -rf "$STAGE_DIR"
