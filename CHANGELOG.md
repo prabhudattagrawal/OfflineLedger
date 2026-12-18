@@ -2,6 +2,28 @@
 
 All notable changes to OfflineLedger are documented here.
 
+## [Unreleased]
+
+### Fixed
+
+- Mac "Import Anyway" now imports a snapshot from another profile; closing the
+  alert no longer discards the pending import.
+- Mac transaction deletes are soft deletes, as on iPhone, so deleted entries no
+  longer return on the next snapshot import. Deleting an entry twice cannot
+  restore an EMI principal twice.
+- "Post due now" keeps soft-deleted transactions and no longer re-posts a
+  recurring entry the user deleted.
+- Soft-deleted transactions are excluded from refund totals and reference
+  checks, so they cannot block new refunds, exports, or deleting the loan,
+  account, or category they used to point to.
+- Security: the Mac store is cleared whenever the session expires or the
+  signed-in profile changes, and changes are refused unless the loaded data
+  belongs to the signed-in profile.
+- Stores created before `InvestmentModel.updated` was renamed now migrate in
+  place and keep the stored value.
+- iPhone accounts, transactions, and receipts are validated before saving. Date
+  pickers are limited to 1900-2100 and text fields to 2,000 characters.
+
 ## [1.4.8] - 2026-12-18: M8 integration hardening
 
 ### Added

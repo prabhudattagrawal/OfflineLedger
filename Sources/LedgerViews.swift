@@ -1574,7 +1574,7 @@ private struct SettingsView: View {
         }
         .alert("Different Profile Snapshot", isPresented: Binding(
             get: { store.profileMismatchPrompt != nil },
-            set: { if !$0 { store.cancelProfileMismatchImport() } }
+            set: { if !$0 { store.dismissProfileMismatchPrompt() } }
         )) {
             Button("Import Anyway") { Task { await store.confirmProfileMismatchImport() } }
             Button("Cancel", role: .cancel) { store.cancelProfileMismatchImport() }
@@ -2147,9 +2147,10 @@ private struct NativeRecordEditor: View {
 extension LedgerStore {
     func postDueRecurring() async {
         let today = dateString(.now)
-        var transactions = rows("transactions")
+        // Include tombstones: a deleted recurring entry must not be posted again.
+        var knownIDs = Set((tables["transactions"] ?? []).map { string($0["id"]) })
+        var newTransactions: [[String: Any]] = []
         var recurring = rows("recurring")
-        var posted = 0
         for index in recurring.indices where bool(recurring[index]["enabled"]) {
             let item = recurring[index]
             let itemID = string(item["id"])
@@ -2165,10 +2166,11 @@ extension LedgerStore {
             while due <= today && count < 120 {
                 if let endDate = item["endDate"] as? String, !endDate.isEmpty, due > endDate { break }
                 let generatedID = "rec-\(itemID)-\(due)"
-                if !transactions.contains(where: { string($0["id"]) == generatedID }),
+                if !knownIDs.contains(generatedID),
                    let account = rows("accounts").first(where: { string($0["id"]) == string(item["accountId"]) }),
                    let category = rows("categories").first(where: { string($0["id"]) == string(item["categoryId"]) }) {
-                    transactions.append([
+                    knownIDs.insert(generatedID)
+                    newTransactions.append([
                         "id": generatedID, "type": item["type"] ?? "expense", "title": item["title"] ?? "",
                         "category": category["name"] ?? "", "categoryId": item["categoryId"] ?? NSNull(),
                         "amount": item["amount"] ?? 0, "date": due, "note": item["note"] ?? "",
@@ -2179,18 +2181,17 @@ extension LedgerStore {
                         "createdAt": LedgerDate.timestampString(from: .now), "updatedAt": LedgerDate.timestampString(from: .now),
                         "source": "recurring", "deletedAt": NSNull(), "principalAmount": NSNull(), "interestAmount": NSNull(),
                     ])
-                    posted += 1
                 }
                 recurring[index]["lastPostedDate"] = due
                 due = nextDate(due, frequency: frequency, interval: interval, dueDay: Int(number(item["dueDay"]) ?? 1))
                 count += 1
             }
         }
-        guard posted > 0 else {
+        guard !newTransactions.isEmpty else {
             errorMessage = "No recurring entries are due."
             return
         }
-        await saveRecurringPost(transactions: transactions, recurring: recurring)
+        await saveRecurringPost(newTransactions: newTransactions, recurring: recurring)
     }
 }
 

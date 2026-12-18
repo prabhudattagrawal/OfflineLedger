@@ -280,7 +280,8 @@ final class InvestmentModel: LedgerInvestment {
     var date: Date
     // SwiftData's generated persistence code crashes for a property named
     // `updated`; the snapshot row key remains `updated` for compatibility.
-    var investmentUpdated: String
+    // `originalName` lets stores created before the rename migrate in place.
+    @Attribute(originalName: "updated") var investmentUpdated: String = ""
     var note: String?
     var accountId: String
     var transferId: String?

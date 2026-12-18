@@ -431,6 +431,7 @@ struct AddAccountView: View {
                 Section("Account Details") {
                     TextField("Account name", text: $accountName)
                         .noAutocapitalization()
+                        .limitLedgerText($accountName)
                     Picker("Type", selection: $accountType) {
                         ForEach(accountTypes, id: \.value) { type in
                             Text(type.label).tag(type.value)
@@ -491,12 +492,10 @@ struct AddAccountView: View {
             sortOrder: Int64(accounts.filter { $0.profileID == profileID }.count),
             profileID: profileID
         )
-        modelContext.insert(account)
         do {
-            try modelContext.save()
+            try LedgerDataService.insertValidated(account, into: modelContext)
             dismiss()
         } catch {
-            modelContext.rollback()
             errorMessage = "Could not save the account: \(error.localizedDescription)"
         }
     }
@@ -553,7 +552,9 @@ struct AddTransactionView: View {
                         .noAutocapitalization()
                     TextField("Description", text: $title)
                         .noAutocapitalization()
-                    DatePicker("Date", selection: $date, displayedComponents: .date)
+                        .limitLedgerText($title)
+                    DatePicker("Date", selection: $date, in: LedgerDate.supportedRange,
+                               displayedComponents: .date)
                 }
 
                 Section("Account") {
@@ -670,12 +671,10 @@ struct AddTransactionView: View {
             syncUpdatedAt: Date(),
             profileID: profileID
         )
-        modelContext.insert(transaction)
         do {
-            try modelContext.save()
+            try LedgerDataService.insertValidated(transaction, into: modelContext)
             dismiss()
         } catch {
-            modelContext.rollback()
             errorMessage = "Could not save the transaction: \(error.localizedDescription)"
         }
     }

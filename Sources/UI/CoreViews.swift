@@ -13,6 +13,15 @@ extension View {
         #endif
     }
 
+    /// Caps an entry field at the length ledger validation accepts.
+    func limitLedgerText(_ text: Binding<String>) -> some View {
+        onChange(of: text.wrappedValue, initial: true) { _, value in
+            if value.count > LedgerStateValidator.maximumTextLength {
+                text.wrappedValue = String(value.prefix(LedgerStateValidator.maximumTextLength))
+            }
+        }
+    }
+
     /// Uses the compact navigation title on iOS; no-op on macOS.
     @ViewBuilder
     func inlineNavigationTitle() -> some View {

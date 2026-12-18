@@ -422,7 +422,10 @@ struct ReceiptResultView: View {
         _merchant = State(initialValue: draft.merchant)
         _details = State(initialValue: draft.description)
         _amountText = State(initialValue: draft.amount)
-        _date = State(initialValue: ledgerParseISODate(draft.date) ?? Date())
+        // A misread year can fall outside the supported range; use today then.
+        let parsedDate = ledgerParseISODate(draft.date)
+            .flatMap { LedgerDate.supportedRange.contains($0) ? $0 : nil }
+        _date = State(initialValue: parsedDate ?? Date())
     }
 
     private var profileID: String { auth.currentProfileID ?? "" }
@@ -453,12 +456,15 @@ struct ReceiptResultView: View {
                 Section("Receipt details") {
                     TextField("Merchant", text: $merchant)
                         .noAutocapitalization()
+                        .limitLedgerText($merchant)
                     TextField("Description", text: $details)
                         .noAutocapitalization()
+                        .limitLedgerText($details)
                     TextField("Total (INR)", text: $amountText)
                         .keyboardType(.decimalPad)
                         .noAutocapitalization()
-                    DatePicker("Date", selection: $date, displayedComponents: .date)
+                    DatePicker("Date", selection: $date, in: LedgerDate.supportedRange,
+                               displayedComponents: .date)
                 }
 
                 Section("Account") {
@@ -572,12 +578,10 @@ struct ReceiptResultView: View {
             syncUpdatedAt: Date(),
             profileID: profileID
         )
-        modelContext.insert(transaction)
         do {
-            try modelContext.save()
+            try LedgerDataService.insertValidated(transaction, into: modelContext)
             onSaved()
         } catch {
-            modelContext.rollback()
             errorMessage = "Could not save the transaction: \(error.localizedDescription)"
         }
     }

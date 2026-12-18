@@ -31,6 +31,7 @@ final class LedgerStore: ObservableObject {
     var modelContext: ModelContext?
     var auth: AuthManager?
     private var profileID: String?
+    private var sessionObserver: AnyCancellable?
     private struct PendingSnapshotImport {
         let data: Data
         let filename: String
@@ -40,7 +41,7 @@ final class LedgerStore: ObservableObject {
 
     var signedIn: Bool {
         if let auth {
-            return auth.isSignedIn && profile != nil
+            return auth.isSignedIn && profile != nil && profileID == auth.currentProfileID
         }
         return profile != nil
     }
@@ -48,6 +49,26 @@ final class LedgerStore: ObservableObject {
     func configure(modelContext: ModelContext?, auth: AuthManager?) {
         self.modelContext = modelContext
         self.auth = auth
+        // AuthManager can end a session on its own (12-hour timer, scene-phase
+        // check), so drop loaded data whenever the signed-in profile changes.
+        sessionObserver = auth?.$currentProfileID.sink { [weak self] newID in
+            MainActor.assumeIsolated {
+                guard let self, let loaded = self.profileID, loaded != newID else { return }
+                self.resetSessionState()
+                if newID == nil { self.status = "Signed out" }
+            }
+        }
+    }
+
+    /// Clears everything that belongs to the previously loaded profile.
+    private func resetSessionState() {
+        profileID = nil
+        profile = nil
+        tables = [:]
+        revision = ""
+        errorMessage = nil
+        pendingMismatchImport = nil
+        profileMismatchPrompt = nil
     }
 
     func startup() async {
@@ -122,12 +143,8 @@ final class LedgerStore: ObservableObject {
 
     func signOut() async {
         auth?.signOut()
-        profileID = nil
-        profile = nil
-        tables = [:]
-        revision = ""
+        resetSessionState()
         status = "Signed out"
-        errorMessage = nil
     }
 
     func changePassword(current: String, new: String) async {
@@ -163,17 +180,11 @@ final class LedgerStore: ObservableObject {
     func rows(_ table: String) -> [[String: Any]] {
         let all = tables[table] ?? []
         guard table == LedgerTable.transactions.rawValue else { return all }
-        return all.filter { !isSoftDeleted($0) }
+        return all.filter { !LedgerStateValidator.isTombstone($0) }
     }
 
     func rowsForEditor(_ table: String) -> [[String: Any]] {
         rows(table)
-    }
-
-    private func isSoftDeleted(_ row: [String: Any]) -> Bool {
-        guard let value = row["deletedAt"], !(value is NSNull) else { return false }
-        if let text = value as? String { return !text.isEmpty }
-        return false
     }
 
     func add(_ table: LedgerTable, record: [String: Any]) async {
@@ -223,8 +234,13 @@ final class LedgerStore: ObservableObject {
         }
     }
 
-    func saveRecurringPost(transactions: [[String: Any]], recurring: [[String: Any]]) async {
+    /// Appends newly generated recurring entries. Existing rows, including
+    /// tombstones, are never replaced, so a deleted entry is not posted again.
+    func saveRecurringPost(newTransactions: [[String: Any]], recurring: [[String: Any]]) async {
         await mutate("Posting recurring entries…") { state in
+            var transactions = state["transactions"] ?? []
+            let existingIDs = Set(transactions.map(stringID))
+            transactions += newTransactions.filter { !existingIDs.contains(stringID($0)) }
             state["transactions"] = transactions
             state["recurring"] = recurring
         }
@@ -232,7 +248,9 @@ final class LedgerStore: ObservableObject {
 
     func delete(_ table: LedgerTable, id: String) async {
         await mutate("Deleting…") { state in
-            let transactions = state["transactions"] ?? []
+            // Tombstones are exempt from reference checks, so only live
+            // entries block deleting the records they point to.
+            let transactions = (state["transactions"] ?? []).filter { !LedgerStateValidator.isTombstone($0) }
             if table == .accounts {
                 if transactions.contains(where: {
                     ($0["accountId"] as? String) == id || ($0["transferToAccountId"] as? String) == id
@@ -258,8 +276,15 @@ final class LedgerStore: ObservableObject {
 
             if table == .transactions {
                 let plan = try deletionPlan(for: id, state: state)
-                state["transactions"] = transactions.filter {
-                    !plan.removedIDs.contains($0["id"] as? String ?? "")
+                // Soft-delete: a hard delete would let the rows return on the
+                // next snapshot import from a device that still has them.
+                let deletedAt = LedgerDate.timestampString(from: .now)
+                state["transactions"] = (state["transactions"] ?? []).map { row in
+                    guard plan.removedIDs.contains(stringID(row)) else { return row }
+                    var tombstone = row
+                    tombstone["deletedAt"] = deletedAt
+                    tombstone["updatedAt"] = deletedAt
+                    return tombstone
                 }
                 if let loanID = plan.loanID, let balance = plan.restoredLoanBalance,
                    var loans = state["emis"],
@@ -282,24 +307,20 @@ final class LedgerStore: ObservableObject {
     }
 
     private func deletionPlan(for id: String, state: [String: [[String: Any]]]) throws -> DeletionPlan {
-        let transactions = state["transactions"] ?? []
+        let transactions = (state["transactions"] ?? []).filter { !LedgerStateValidator.isTombstone($0) }
         guard let item = transactions.first(where: { ($0["id"] as? String) == id }) else {
             throw LedgerError.message("Entry not found.")
         }
         if (state["investments"] ?? []).contains(where: { ($0["transferId"] as? String) == id }) {
             throw LedgerError.message("This transfer funds an investment. Update the investment before deleting it.")
         }
-        let relatedRefunds = transactions.filter {
-            ($0["relatedTransactionId"] as? String) == id
-        }
-        if relatedRefunds.contains(where: { !isSoftDeleted($0) }) {
+        if transactions.contains(where: { ($0["relatedTransactionId"] as? String) == id }) {
             throw LedgerError.message("Delete linked refunds first, then delete this entry.")
         }
         let fees = transactions.filter {
             ($0["type"] as? String) == "expense" && ($0["transferId"] as? String) == id
         }
         let removed = [id] + fees.compactMap { $0["id"] as? String }
-            + relatedRefunds.compactMap { $0["id"] as? String }
         var plan = DeletionPlan(removedIDs: Set(removed))
         if (item["type"] as? String) == "emi",
            let loanID = item["loanId"] as? String,
@@ -336,6 +357,9 @@ final class LedgerStore: ObservableObject {
             let data = try await LedgerDataService.exportSnapshotAsync(
                 from: context, profileID: id, passphrase: passphrase
             )
+            guard activeProfileID == id else {
+                throw LedgerError.message("Sign in to Ledger again.")
+            }
             #if os(macOS)
             let panel = NSSavePanel()
             panel.nameFieldStringValue = LedgerSnapshot.suggestedFilename()
@@ -425,6 +449,13 @@ final class LedgerStore: ObservableObject {
         }
     }
 
+    /// Hides the prompt only. SwiftUI closes the alert around the same time as
+    /// it runs the chosen button, so the pending import must outlive this call;
+    /// the Import Anyway and Cancel buttons decide what happens to it.
+    func dismissProfileMismatchPrompt() {
+        profileMismatchPrompt = nil
+    }
+
     func confirmProfileMismatchImport() async {
         guard let pending = pendingMismatchImport else { return }
         pendingMismatchImport = nil
@@ -455,6 +486,10 @@ final class LedgerStore: ObservableObject {
         do {
             guard let context = modelContext, let id = activeProfileID else {
                 throw LedgerError.message("Sign in to Ledger again.")
+            }
+            // Never write one profile's loaded tables into another profile.
+            guard profileID == id else {
+                throw LedgerError.message("The signed-in profile changed. Reload the ledger and try again.")
             }
             var state = try LedgerStateValidator.normalizeState(tables)
             let previous = state
@@ -534,6 +569,10 @@ final class LedgerStore: ObservableObject {
 
     private func refreshState(profileID id: String) throws {
         guard let context = modelContext else {
+            throw LedgerError.message("Sign in to Ledger again.")
+        }
+        // The session may have ended or switched while async work was running.
+        guard activeProfileID == id else {
             throw LedgerError.message("Sign in to Ledger again.")
         }
         let target = id

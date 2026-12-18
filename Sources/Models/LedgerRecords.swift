@@ -181,6 +181,14 @@ enum LedgerDate {
         isoFormatter.string(from: date)
     }
 
+    /// Dates accepted for ledger entries: 1900-01-01 through 2100-12-31.
+    static var supportedRange: ClosedRange<Date> {
+        let calendar = Calendar(identifier: .gregorian)
+        let lower = calendar.date(from: DateComponents(year: 1900, month: 1, day: 1))!
+        let upper = calendar.date(from: DateComponents(year: 2100, month: 12, day: 31))!
+        return lower...upper
+    }
+
     static func startOfDay(from date: Date, calendar: Calendar = Calendar(identifier: .gregorian)) -> Date {
         calendar.startOfDay(for: date)
     }
@@ -309,6 +317,13 @@ enum LedgerValue {
 // MARK: - Normalization and integrity
 
 enum LedgerStateValidator {
+    static let maximumTextLength = 2000
+
+    /// A soft-deleted row kept only so the deletion reaches other devices.
+    static func isTombstone(_ row: [String: Any]) -> Bool {
+        stringValue(row["deletedAt"])?.isEmpty == false
+    }
+
     static func isValidID(_ value: String) -> Bool {
         guard !value.isEmpty, value.count <= 80 else { return false }
         return value.unicodeScalars.allSatisfy { scalar in
@@ -355,7 +370,7 @@ enum LedgerStateValidator {
                 guard let text = value as? String else {
                     throw LedgerStateError.message("\(field.name) must be text.")
                 }
-                guard text.count <= 2000 else {
+                guard text.count <= maximumTextLength else {
                     throw LedgerStateError.message("\(field.name) is too long.")
                 }
                 row[field.name] = text
@@ -706,7 +721,9 @@ enum LedgerStateValidator {
         }
 
         var refundTotals: [String: Decimal] = [:]
-        for transaction in state["transactions"] ?? [] {
+        // Tombstones have no effect on balances or refund totals, and the
+        // records they point to may since have been deleted, so skip them.
+        for transaction in state["transactions"] ?? [] where !isTombstone(transaction) {
             guard let accountID = stringValue(transaction["accountId"]), !accountID.isEmpty,
                   let account = accountByID[accountID] else {
                 throw LedgerStateError.message("Every transaction must reference an existing account.")
@@ -729,10 +746,7 @@ enum LedgerStateValidator {
             }
             if let dateText = stringValue(transaction["date"]),
                let date = LedgerDate.date(from: dateText) {
-                let calendar = Calendar(identifier: .gregorian)
-                let lower = calendar.date(from: DateComponents(year: 1900, month: 1, day: 1))!
-                let upper = calendar.date(from: DateComponents(year: 2100, month: 12, day: 31))!
-                guard date >= lower && date <= upper else {
+                guard LedgerDate.supportedRange.contains(date) else {
                     throw LedgerStateError.message("Transaction date is outside the supported range.")
                 }
             }

@@ -137,6 +137,41 @@ enum LedgerDataService {
         return result.counts
     }
 
+    // MARK: - Validated inserts (iOS entry forms)
+
+    /// Saves a new account only if it passes the ledger validation that
+    /// snapshot export applies, so one bad row cannot block later exports.
+    static func insertValidated(_ account: AccountModel, into context: ModelContext) throws {
+        _ = try LedgerStateValidator.normalizeRecord(table: "accounts", source: accountRow(account))
+        try insertAndSave(account, into: context)
+    }
+
+    /// Saves a new transaction only if it passes ledger validation. Only the
+    /// new row and the records it references are checked, so an unrelated
+    /// older problem does not stop new entries.
+    static func insertValidated(_ transaction: TransactionModel, into context: ModelContext) throws {
+        let target = transaction.profileID
+        let tables = try loadTables(from: context, profileID: target)
+        let references: Set<String> = [transaction.accountId, transaction.categoryId ?? ""]
+        var state = Dictionary(uniqueKeysWithValues: LedgerSchema.tables.map { ($0, [[String: Any]]()) })
+        for table in ["accounts", "categories"] {
+            state[table] = (tables[table] ?? []).filter { references.contains(string($0, "id")) }
+        }
+        state["transactions"] = [transactionRow(transaction, categoryNames: [:])]
+        _ = try LedgerStateValidator.normalizeState(state)
+        try insertAndSave(transaction, into: context)
+    }
+
+    private static func insertAndSave<M: PersistentModel>(_ model: M, into context: ModelContext) throws {
+        context.insert(model)
+        do {
+            try context.save()
+        } catch {
+            context.rollback()
+            throw error
+        }
+    }
+
     // MARK: - Persist diff
 
     static func persist(tables: [String: [[String: Any]]],
@@ -523,7 +558,9 @@ enum LedgerDataService {
                 let transactions = try context.fetch(FetchDescriptor<TransactionModel>(
                     predicate: #Predicate { $0.profileID == profileID }
                 ))
-                for transaction in transactions {
+                // Tombstones are not validated; repairing one would only bump
+                // its timestamp.
+                for transaction in transactions where (transaction.deletedAt ?? "").isEmpty {
                     guard let expectedType = categoryType(forTransactionType: transaction.type) else { continue }
                     if let categoryID = transaction.categoryId,
                        let category = categoriesByID[categoryID],

@@ -12,10 +12,10 @@ This document is a dense working handoff for another coding agent. It describes 
 - Bundle identifier: `com.malhuwan.offlineledger` on macOS and iOS.
 - Public repository restriction: never add the forbidden company phrase or an all-rights-reserved notice. The bundle identifier is the only allowed place where that company word appears.
 - Current version file: `1.4.8`, build `34`.
-- Git HEAD before the current uncommitted M8 work: `d7de0bd Implement M7: SwiftData storage and encrypted snapshots`.
-- The previous relevant commit is `72b98d2 Fix iOS alpha-test failures and reviewer findings`.
-- `origin/main` was last observed at `d430930`. Do not push unless the user explicitly asks.
-- The current M8 changes are saved in the working tree but are not committed.
+- M8 commit: `be007aa Implement M8: integration hardening and reviewer fixes`, followed by `Fix M8 review findings`.
+- The previous relevant commit is `d7de0bd Implement M7: SwiftData storage and encrypted snapshots`.
+- Do not push unless the user explicitly asks.
+- M8 and the review fixes in section 5a are committed and pushed.
 
 ## 2. Current product shape
 
@@ -186,9 +186,9 @@ Cross-profile import behavior:
 - Categories are matched by natural key. Colliding IDs from another profile are remapped, and dependent references are rewritten.
 - Budgets with the same natural key but different IDs keep the local row. Budgets with the same ID merge by timestamp.
 
-## 5. Current uncommitted M8 change set
+## 5. M8 change set (committed as `be007aa`)
 
-The working tree contains the M8 hardening changes on top of `d7de0bd`. Main areas:
+M8 contains the hardening changes on top of `d7de0bd`. Main areas:
 
 1. Mac `StateObject` store wiring fix.
 2. Decimal-string money snapshots and tolerant legacy numeric parsing.
@@ -214,9 +214,21 @@ The working tree contains the M8 hardening changes on top of `d7de0bd`. Main are
 
 Do not commit or push unless the user asks.
 
+## 5a. Review fixes on top of M8
+
+1. `LedgerStore.dismissProfileMismatchPrompt()` only hides the alert; the buttons confirm or cancel the pending import.
+2. `LedgerStore.delete(.transactions)` writes tombstones for the entry and its live transfer fees.
+3. `saveRecurringPost(newTransactions:recurring:)` appends only; `postDueRecurring` checks IDs against unfiltered `tables`.
+4. `validateIntegrity` skips tombstones (`LedgerStateValidator.isTombstone`): they count toward nothing and may reference deleted records. Field-level normalization still applies. Delete guards count live entries only, and migration does not repair tombstones.
+5. `LedgerStore` observes `auth.$currentProfileID` and resets on change; `mutate` and `refreshState` refuse a profile that is not the signed-in one.
+6. `InvestmentModel.investmentUpdated` has `@Attribute(originalName: "updated")` and a default value.
+7. iOS forms save through `LedgerDataService.insertValidated(...)`; `LedgerDate.supportedRange` and `limitLedgerText` bound the inputs.
+
 ## 6. Verification status
 
-Completed for the current working tree on 2026-12-18:
+Re-run with the section 5a fixes on 2026-12-18: the test script passed with 160 checks; Mac Debug, Mac Release, and iOS simulator Debug builds succeeded; the app installed over existing data on the iPhone 17 simulator and launched; creating a profile, account, and transaction worked on a clean iPhone 17 simulator; the Mac Debug app launched against an isolated home folder (`CFFIXED_USER_HOME`). The Mac alert and the receipt camera were not clicked through. `build-app.sh` was not re-run.
+
+Completed for M8 on 2026-12-18:
 
 - `./Tests/run-tests.sh` passed all storage/snapshot and receipt tests.
 - Mac Debug build passed with `xcodebuild`.
@@ -294,8 +306,9 @@ Then install/launch through Xcode, `devicectl`, or the user’s preferred flow. 
 - Legacy Python files remain in the repository tree but are excluded from the native build.
 - The standalone test suite does not directly exercise a SwiftData save failure rollback path because injecting a fetch/save failure is awkward. The code path is wrapped in rollback protection.
 - Transaction dates are date-only by design; a separate optional `time` field exists. Account opening dates, investment dates, and recurring dates are also date-only.
-- The `InvestmentModel` property rename may require a fresh SwiftData store or a future migration policy if an existing on-disk store already contains investment rows. The product assumption has been a fresh SwiftData start, with no legacy Parquet migration.
-- The reviewer pass after these M8 changes is in progress; update this document if new findings arrive.
+- The `InvestmentModel` property rename migrates in place. The test suite covers on-disk stores with the M7 (`updated`) and M8 (`investmentUpdated`) schemas. There is no legacy Parquet migration.
+- Only transactions have tombstones. Deleted accounts, categories, rules, budgets, loans, investments, and recurring items can still return from a snapshot that contains them.
+- The seven reviewer findings against M8 are fixed (section 5a).
 - The ignored local vault at `OfflineLedger-Vault/` contains compact TSV indexes. Its advertised source file `OfflineLedger-Vault/version-feature-graph.json` is absent, so `OfflineLedger-Vault/graph/generate.py` cannot currently regenerate the indexes. The TSV files were updated manually for M8; keep them consistent by hand until the JSON source is restored.
 
 ## 9. Next actions for the next agent

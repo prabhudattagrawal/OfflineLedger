@@ -1,4 +1,5 @@
 import Foundation
+import SQLite3
 import SwiftData
 
 private var failures = 0
@@ -79,6 +80,142 @@ private func rowJSON(_ row: [String: Any]) -> String {
 
 private func tableRows(_ tables: [String: [[String: Any]]], _ table: String) -> [[String: Any]] {
     tables[table] ?? []
+}
+
+// MARK: - Investment schemas shipped before the current one
+
+/// M7 (1.4.7): the timestamp property was named `updated`.
+enum SchemaM7 {
+    @Model
+    final class InvestmentModel {
+        var id: String
+        var type: String
+        var title: String
+        var name: String
+        var category: String
+        var kind: String
+        var units: Double
+        var cost: Decimal
+        var value: Decimal
+        var amount: Decimal
+        var date: Date
+        var updated: String
+        var note: String?
+        var accountId: String
+        var transferId: String?
+        var generation: UUID
+        var syncUpdatedAt: Date
+        var profileID: String = ""
+
+        init(id: String, stamp: String, profileID: String) {
+            self.id = id
+            type = "investment"
+            title = "Old fund"
+            name = "Old fund"
+            category = "Fund"
+            kind = "Fund"
+            units = 1
+            cost = 10
+            value = 11
+            amount = 10
+            date = Date(timeIntervalSince1970: 1_700_000_000)
+            updated = stamp
+            note = nil
+            accountId = ""
+            transferId = nil
+            generation = UUID()
+            syncUpdatedAt = .now
+            self.profileID = profileID
+        }
+    }
+}
+
+/// M8 (be007aa): renamed to `investmentUpdated` with no migration hint.
+enum SchemaM8 {
+    @Model
+    final class InvestmentModel {
+        var id: String
+        var type: String
+        var title: String
+        var name: String
+        var category: String
+        var kind: String
+        var units: Double
+        var cost: Decimal
+        var value: Decimal
+        var amount: Decimal
+        var date: Date
+        var investmentUpdated: String
+        var note: String?
+        var accountId: String
+        var transferId: String?
+        var generation: UUID
+        var syncUpdatedAt: Date
+        var profileID: String = ""
+
+        init(id: String, stamp: String, profileID: String) {
+            self.id = id
+            type = "investment"
+            title = "Old fund"
+            name = "Old fund"
+            category = "Fund"
+            kind = "Fund"
+            units = 1
+            cost = 10
+            value = 11
+            amount = 10
+            date = Date(timeIntervalSince1970: 1_700_000_000)
+            investmentUpdated = stamp
+            note = nil
+            accountId = ""
+            transferId = nil
+            generation = UUID()
+            syncUpdatedAt = .now
+            self.profileID = profileID
+        }
+    }
+}
+
+/// Creates an on-disk store with an old investment schema, then opens it with
+/// the current schema and returns the migrated investment rows.
+@MainActor
+private func migratedInvestments<M: PersistentModel>(
+    from legacyModel: M.Type, makeRow: () -> M?, sql: String = ""
+) throws -> [[String: Any]] {
+    let directory = FileManager.default.temporaryDirectory
+        .appendingPathComponent("offlineledger-migration-\(UUID().uuidString)", isDirectory: true)
+    try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let url = directory.appendingPathComponent("LedgerStore.store")
+    do {
+        let oldSchema = Schema([
+            ProfileModel.self, TransactionModel.self, AccountModel.self, CategoryModel.self,
+            CategoryRuleModel.self, BudgetModel.self, EmiModel.self, legacyModel, RecurringModel.self,
+        ])
+        let old = try ModelContainer(for: oldSchema, configurations: [
+            ModelConfiguration(schema: oldSchema, url: url, allowsSave: true, cloudKitDatabase: .none),
+        ])
+        old.mainContext.insert(ProfileModel(
+            id: "p1", fullName: "Old", username: "old", usernameKey: "old",
+            createdAt: "2026-12-01", passwordHash: ""
+        ))
+        if let row = makeRow() { old.mainContext.insert(row) }
+        try old.mainContext.save()
+    }
+    if !sql.isEmpty {
+        var database: OpaquePointer?
+        defer { sqlite3_close(database) }
+        guard sqlite3_open(url.path, &database) == SQLITE_OK,
+              sqlite3_exec(database, sql, nil, nil, nil) == SQLITE_OK else {
+            throw LedgerStateError.message("Could not prepare the old store.")
+        }
+    }
+    let schema = LedgerModelContainer.schema
+    let current = try ModelContainer(for: schema, configurations: [
+        ModelConfiguration(schema: schema, url: url, allowsSave: true, cloudKitDatabase: .none),
+    ])
+    let tables = try LedgerDataService.loadTables(from: current.mainContext, profileID: "p1")
+    return tableRows(tables, "investments")
 }
 
 @main
@@ -955,6 +1092,197 @@ struct StorageSnapshotTests {
         } catch {
             failures += 1
             print("FAIL: login lockout test threw \(error)")
+        }
+
+        // MARK: Code-review regressions
+
+        do {
+            let container = try LedgerModelContainer.makeInMemoryContainer()
+            let context = container.mainContext
+            let auth = AuthManager()
+            auth.modelContext = context
+            let alice = try await auth.createProfile(fullName: "Alice", username: "alice", password: "")
+            let store = LedgerStore()
+            store.configure(modelContext: context, auth: auth)
+            await store.startup()
+            let food = "default-food-dining"
+            func storedRow(_ id: String) -> [String: Any]? {
+                tableRows(store.tables, "transactions").first { ($0["id"] as? String) == id }
+            }
+
+            await store.upsert(.accounts, record: accountRow(id: "a1", name: "Cash"))
+            await store.upsert(.accounts, record: accountRow(id: "a2", name: "Savings", type: "savings"))
+            await store.upsert(.emis, record: [
+                "id": "loan1", "name": "Loan", "lender": "Bank", "emi": 500, "balance": 10_000,
+                "dueDay": 5, "rate": 9.5, "original": 12_000, "tenureMonths": 24, "accountId": "a1",
+            ])
+            await store.upsert(.transactions, record: transactionRow(
+                id: "emi1", type: "emi", amount: 500, accountId: "a1", categoryId: food,
+                extra: ["loanId": "loan1", "principalAmount": 400, "interestAmount": 100]
+            ))
+            await store.upsert(.transactions, record: transactionRow(
+                id: "tr1", type: "transfer", amount: 100, accountId: "a1", categoryId: nil,
+                extra: ["transferToAccountId": "a2"]
+            ))
+            await store.upsert(.transactions, record: transactionRow(
+                id: "fee1", amount: 2, accountId: "a1", categoryId: food, extra: ["transferId": "tr1"]
+            ))
+            check(store.errorMessage == nil, "regression fixture saves")
+
+            // Mac deletes are tombstones that survive importing an older snapshot.
+            let beforeDelete = try LedgerDataService.exportSnapshot(
+                from: context, profileID: alice.id, passphrase: "passphrase"
+            )
+            await store.delete(.transactions, id: "emi1")
+            await store.delete(.transactions, id: "tr1")
+            check(store.errorMessage == nil && store.rows("transactions").isEmpty
+                    && ["emi1", "tr1", "fee1"].allSatisfy { id in
+                        storedRow(id).map(LedgerStateValidator.isTombstone) == true
+                    }, "Mac delete keeps tombstones for the entry and its transfer fee")
+            func loanBalance() -> Decimal? {
+                (store.rows("emis").first?["balance"] as? NSDecimalNumber)?.decimalValue
+            }
+            check(loanBalance() == 10_400, "Mac delete restores the EMI principal")
+            let reimported = await store.importSnapshot(
+                data: beforeDelete, filename: "old", passphrase: "passphrase"
+            )
+            check(reimported && store.rows("transactions").isEmpty && loanBalance() == 10_400,
+                  "older snapshot does not bring deleted entries back")
+            await store.delete(.transactions, id: "emi1")
+            check(store.errorMessage == "Entry not found." && loanBalance() == 10_400,
+                  "deleting a tombstone again does not restore principal twice")
+            await store.delete(.emis, id: "loan1")
+            check(store.errorMessage == nil && store.rows("emis").isEmpty,
+                  "a loan whose payments are all deleted can be deleted")
+            check((try? LedgerDataService.exportSnapshot(
+                from: context, profileID: alice.id, passphrase: "passphrase")) != nil,
+                  "snapshot still exports after the tombstone's loan is gone")
+
+            // Refund totals ignore deleted refunds, but still cap live ones.
+            func refund(_ id: String) -> [String: Any] {
+                transactionRow(id: id, type: "refund", amount: 100, accountId: "a1", categoryId: food,
+                               extra: ["relatedTransactionId": "buy1"])
+            }
+            await store.upsert(.transactions, record: transactionRow(
+                id: "buy1", amount: 100, accountId: "a1", categoryId: food
+            ))
+            await store.upsert(.transactions, record: refund("ref1"))
+            await store.delete(.transactions, id: "buy1")
+            check(store.errorMessage?.contains("refunds first") == true, "live refund blocks delete")
+            await store.delete(.transactions, id: "ref1")
+            await store.upsert(.transactions, record: refund("ref2"))
+            check(store.errorMessage == nil, "deleted refund no longer counts toward the refund total")
+            await store.upsert(.transactions, record: refund("ref3"))
+            check(store.errorMessage?.contains("Total refunds") == true, "live refunds are still capped")
+
+            // Recurring posts keep tombstones and do not repost deleted entries.
+            let posted = transactionRow(id: "rec-r1-2026-12-01", amount: 50, accountId: "a1", categoryId: food)
+            await store.saveRecurringPost(newTransactions: [posted], recurring: [])
+            check(store.rows("transactions").contains { ($0["id"] as? String) == "rec-r1-2026-12-01" },
+                  "recurring entry posts")
+            await store.delete(.transactions, id: "rec-r1-2026-12-01")
+            let next = transactionRow(id: "rec-r1-2026-12-08", amount: 50, accountId: "a1", categoryId: food)
+            await store.saveRecurringPost(newTransactions: [posted, next], recurring: [])
+            check(store.errorMessage == nil
+                    && storedRow("rec-r1-2026-12-01").map(LedgerStateValidator.isTombstone) == true
+                    && storedRow("emi1") != nil
+                    && storedRow("rec-r1-2026-12-08").map(LedgerStateValidator.isTombstone) == false,
+                  "posting recurring entries keeps tombstones and skips deleted ones")
+
+            // iPhone entry forms reject rows that would break snapshot export.
+            func phoneEntry(_ id: String, title: String = "Tea", date: Date = .now,
+                            category: String = "default-food-dining") -> TransactionModel {
+                TransactionModel(id: id, type: "expense", title: title, note: "", amount: 10, date: date,
+                                 currency: "INR", accountId: "a1", categoryId: category,
+                                 createdAt: "", updatedAt: "", profileID: alice.id)
+            }
+            let farFuture = LedgerDate.date(from: "2206-01-01")!
+            checkThrows("iPhone entry rejects an out-of-range date") {
+                try LedgerDataService.insertValidated(phoneEntry("bad1", date: farFuture), into: context)
+            }
+            checkThrows("iPhone entry rejects over-long text") {
+                try LedgerDataService.insertValidated(
+                    phoneEntry("bad2", title: String(repeating: "x", count: 2001)), into: context)
+            }
+            checkThrows("iPhone entry rejects an unknown category") {
+                try LedgerDataService.insertValidated(phoneEntry("bad3", category: "nope"), into: context)
+            }
+            checkThrows("iPhone account rejects an over-long name") {
+                try LedgerDataService.insertValidated(AccountModel(
+                    id: "bad4", name: String(repeating: "x", count: 2001), type: "cash", currency: "INR",
+                    openingBalance: 0, openingDate: .now, profileID: alice.id), into: context)
+            }
+            try LedgerDataService.insertValidated(
+                phoneEntry("last-day", date: LedgerDate.supportedRange.upperBound), into: context)
+            await store.load()
+            check(storedRow("last-day") != nil
+                    && !tableRows(store.tables, "transactions").contains {
+                        (($0["id"] as? String) ?? "").hasPrefix("bad")
+                    }, "only valid iPhone entries are saved")
+
+            // Session expiry clears the store; profiles never share loaded data.
+            let aliceSnapshot = try LedgerDataService.exportSnapshot(
+                from: context, profileID: alice.id, passphrase: "passphrase"
+            )
+            auth.sessionStart = .distantPast
+            auth.enforceSessionValidity()
+            check(!store.signedIn && store.profile == nil && store.tables.isEmpty,
+                  "session expiry clears loaded ledger data")
+            let bob = try await auth.createProfile(fullName: "Bob", username: "bob", password: "")
+            check(store.tables.isEmpty && !store.signedIn, "new profile never sees the old profile's data")
+            await store.upsert(.accounts, record: accountRow(id: "x1", name: "Too early"))
+            let bobAccounts = tableRows(
+                try LedgerDataService.loadTables(from: context, profileID: bob.id), "accounts")
+            check(store.errorMessage != nil && bobAccounts.isEmpty,
+                  "changes are refused until the signed-in profile is loaded")
+            await store.load()
+            check(store.signedIn && store.rows("accounts").isEmpty, "new profile loads its own data")
+            _ = try await auth.signIn(username: "alice", password: "")
+            check(store.tables.isEmpty, "switching profiles directly clears the store")
+            _ = try await auth.signIn(username: "bob", password: "")
+            await store.load()
+
+            // Import Anyway works whether the alert closes before or after it.
+            var imported = await store.importSnapshot(
+                data: aliceSnapshot, filename: "a", passphrase: "passphrase")
+            check(!imported && store.profileMismatchPrompt != nil, "other profile's snapshot asks first")
+            store.cancelProfileMismatchImport()
+            await store.confirmProfileMismatchImport()
+            check(store.rows("accounts").isEmpty, "Cancel discards the pending import")
+            imported = await store.importSnapshot(
+                data: aliceSnapshot, filename: "a", passphrase: "passphrase")
+            store.dismissProfileMismatchPrompt()
+            await store.confirmProfileMismatchImport()
+            check(!imported && store.errorMessage == nil && store.rows("accounts").count == 2
+                    && store.profileMismatchPrompt == nil,
+                  "Import Anyway imports after the alert has closed")
+        } catch {
+            failures += 1
+            print("FAIL: review regression test threw \(error)")
+        }
+
+        // MARK: Investment property rename
+
+        do {
+            let m8 = try migratedInvestments(from: SchemaM8.InvestmentModel.self) {
+                SchemaM8.InvestmentModel(id: "i8", stamp: "2026-12-02", profileID: "p1")
+            }
+            check(m8.first?["updated"] as? String == "2026-12-02", "M8 store opens and keeps investment dates")
+            // SwiftData itself crashes when saving a property named `updated`,
+            // so the M7 row is written to the old store with SQLite.
+            let m7 = try migratedInvestments(from: SchemaM7.InvestmentModel.self, makeRow: { nil }, sql: """
+                INSERT INTO ZINVESTMENTMODEL (Z_PK, Z_ENT, Z_OPT, ZID, ZTYPE, ZTITLE, ZNAME, ZCATEGORY,
+                    ZKIND, ZUNITS, ZCOST, ZVALUE, ZAMOUNT, ZDATE, ZUPDATED, ZACCOUNTID, ZPROFILEID,
+                    ZSYNCUPDATEDAT, ZGENERATION)
+                SELECT 1, Z_ENT, 1, 'i7', 'investment', 'Old fund', 'Old fund', 'Fund', 'Fund', 1, 10, 11,
+                    10, 0, '2026-12-01', '', 'p1', 0, randomblob(16)
+                FROM Z_PRIMARYKEY WHERE Z_NAME = 'InvestmentModel';
+                UPDATE Z_PRIMARYKEY SET Z_MAX = 1 WHERE Z_NAME = 'InvestmentModel';
+                """)
+            check(m7.first?["updated"] as? String == "2026-12-01", "M7 store migrates investment dates")
+        } catch {
+            failures += 1
+            print("FAIL: investment migration test threw \(error)")
         }
 
         print(failures == 0 ? "ALL STORAGE/SNAPSHOT TESTS PASSED" : "\(failures) FAILURE(S)")
