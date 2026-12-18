@@ -370,7 +370,37 @@ enum LedgerModelContainer {
         )
     }
 
+    @MainActor
     static func makeModelContainer() throws -> ModelContainer {
-        return try ModelContainer(for: schema, configurations: [modelConfiguration])
+        let container = try ModelContainer(for: schema, configurations: [modelConfiguration])
+        let context = container.mainContext
+        let existing = (try? context.fetch(FetchDescriptor<CategoryModel>())) ?? []
+        if existing.isEmpty {
+            for (index, item) in defaultCategories.enumerated() {
+                context.insert(CategoryModel(
+                    id: UUID().uuidString.lowercased(),
+                    name: item.name,
+                    type: item.type,
+                    sortOrder: Int64(index)
+                ))
+            }
+            try? context.save()
+        }
+        return container
     }
+
+    private static let defaultCategories: [(name: String, type: String)] = [
+        ("Food & Dining", "expense"),
+        ("Groceries", "expense"),
+        ("Transport", "expense"),
+        ("Bills & Utilities", "expense"),
+        ("Shopping", "expense"),
+        ("Health", "expense"),
+        ("Entertainment", "expense"),
+        ("Other Expense", "expense"),
+        ("Salary", "income"),
+        ("Interest", "income"),
+        ("Refund", "income"),
+        ("Other Income", "income"),
+    ]
 }

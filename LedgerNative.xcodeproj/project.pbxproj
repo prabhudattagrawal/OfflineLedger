@@ -7,62 +7,69 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
-		A10000000000000000000001 /* LedgerNativeApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000002 /* LedgerNativeApp.swift */; };
-		A10000000000000000000014 /* LedgerStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000015 /* LedgerStore.swift */; };
-		A10000000000000000000016 /* LedgerViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000017 /* LedgerViews.swift */; };
-		A10000000000000000000018 /* ReceiptSupport.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000019 /* ReceiptSupport.swift */; };
-		A10000000000000000000021 /* LedgerModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000020 /* LedgerModels.swift */; };
-		A10000000000000000000023 /* LedgerCrypto.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000022 /* LedgerCrypto.swift */; };
+		A10000000000000000000001 /* Sources/LedgerNativeApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000002 /* Sources/LedgerNativeApp.swift */; };
+		A10000000000000000000014 /* Sources/LedgerStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000015 /* Sources/LedgerStore.swift */; };
+		A10000000000000000000016 /* Sources/LedgerViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000017 /* Sources/LedgerViews.swift */; };
+		A10000000000000000000018 /* Sources/ReceiptSupport.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000019 /* Sources/ReceiptSupport.swift */; };
+		A10000000000000000000021 /* Sources/Models/LedgerModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000020 /* Sources/Models/LedgerModels.swift */; };
+		A10000000000000000000023 /* Sources/Crypto/LedgerCrypto.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000022 /* Sources/Crypto/LedgerCrypto.swift */; };
 		A10000000000000000000024 /* CryptoKit.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = A10000000000000000000025 /* CryptoKit.framework */; };
 		A10000000000000000000026 /* SwiftData.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = A10000000000000000000027 /* SwiftData.framework */; };
 		A10000000000000000000029 /* CloudKit.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = A10000000000000000000028 /* CloudKit.framework */; };
-		A10000000000000000000031 /* CloudKitSync.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000030 /* CloudKitSync.swift */; };
+		A10000000000000000000031 /* Sources/Sync/CloudKitSync.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000030 /* Sources/Sync/CloudKitSync.swift */; };
 		A10000000000000000000033 /* Security.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = A10000000000000000000032 /* Security.framework */; };
-		A10000000000000000000035 /* AuthManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000034 /* AuthManager.swift */; };
-		A10000000000000000000037 /* AuthView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000036 /* AuthView.swift */; };
-		A10000000000000000000039 /* CoreViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000038 /* CoreViews.swift */; };
-		A10000000000000000000041 /* iOSViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000040 /* iOSViews.swift */; };
-		A10000000000000000000043 /* ReceiptCameraView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000042 /* ReceiptCameraView.swift */; };
+		A10000000000000000000035 /* Sources/Auth/AuthManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000034 /* Sources/Auth/AuthManager.swift */; };
+		A10000000000000000000037 /* Sources/Auth/AuthView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000036 /* Sources/Auth/AuthView.swift */; };
+		A10000000000000000000039 /* Sources/UI/CoreViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000038 /* Sources/UI/CoreViews.swift */; };
+		A10000000000000000000041 /* Sources/UI/iOSViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000040 /* Sources/UI/iOSViews.swift */; };
 		A10000000000000000000046 /* Vision.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = A10000000000000000000044 /* Vision.framework */; };
-		A10000000000000000000052 /* LedgerNativeiOSApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000051 /* LedgerNativeiOSApp.swift */; };
-		A1000000000000000000005B /* LedgerStore.swift in Sources (iOS) */ = {isa = PBXBuildFile; fileRef = A10000000000000000000015 /* LedgerStore.swift */; };
-		A1000000000000000000005C /* LedgerViews.swift in Sources (iOS) */ = {isa = PBXBuildFile; fileRef = A10000000000000000000017 /* LedgerViews.swift */; };
-		A1000000000000000000005D /* ReceiptSupport.swift in Sources (iOS) */ = {isa = PBXBuildFile; fileRef = A10000000000000000000019 /* ReceiptSupport.swift */; };
-		A1000000000000000000005E /* LedgerModels.swift in Sources (iOS) */ = {isa = PBXBuildFile; fileRef = A10000000000000000000020 /* LedgerModels.swift */; };
-		A1000000000000000000005F /* LedgerCrypto.swift in Sources (iOS) */ = {isa = PBXBuildFile; fileRef = A10000000000000000000022 /* LedgerCrypto.swift */; };
-		A10000000000000000000060 /* CloudKitSync.swift in Sources (iOS) */ = {isa = PBXBuildFile; fileRef = A10000000000000000000030 /* CloudKitSync.swift */; };
-		A10000000000000000000061 /* AuthManager.swift in Sources (iOS) */ = {isa = PBXBuildFile; fileRef = A10000000000000000000034 /* AuthManager.swift */; };
-		A10000000000000000000062 /* AuthView.swift in Sources (iOS) */ = {isa = PBXBuildFile; fileRef = A10000000000000000000036 /* AuthView.swift */; };
-		A10000000000000000000063 /* CoreViews.swift in Sources (iOS) */ = {isa = PBXBuildFile; fileRef = A10000000000000000000038 /* CoreViews.swift */; };
-		A10000000000000000000064 /* iOSViews.swift in Sources (iOS) */ = {isa = PBXBuildFile; fileRef = A10000000000000000000040 /* iOSViews.swift */; };
-		A10000000000000000000065 /* ReceiptCameraView.swift in Sources (iOS) */ = {isa = PBXBuildFile; fileRef = A10000000000000000000042 /* ReceiptCameraView.swift */; };
-		A10000000000000000000066 /* iOSDashboardView.swift in Sources (iOS) */ = {isa = PBXBuildFile; fileRef = A10000000000000000000067 /* iOSDashboardView.swift */; };
+		A10000000000000000000052 /* Sources/LedgerNativeiOSApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000051 /* Sources/LedgerNativeiOSApp.swift */; };
+		A1000000000000000000005B /* Sources/LedgerStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000015 /* Sources/LedgerStore.swift */; };
+		A1000000000000000000005C /* Sources/LedgerViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000017 /* Sources/LedgerViews.swift */; };
+		A1000000000000000000005D /* Sources/ReceiptSupport.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000019 /* Sources/ReceiptSupport.swift */; };
+		A1000000000000000000005E /* Sources/Models/LedgerModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000020 /* Sources/Models/LedgerModels.swift */; };
+		A1000000000000000000005F /* Sources/Crypto/LedgerCrypto.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000022 /* Sources/Crypto/LedgerCrypto.swift */; };
+		A10000000000000000000060 /* Sources/Sync/CloudKitSync.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000030 /* Sources/Sync/CloudKitSync.swift */; };
+		A10000000000000000000061 /* Sources/Auth/AuthManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000034 /* Sources/Auth/AuthManager.swift */; };
+		A10000000000000000000062 /* Sources/Auth/AuthView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000036 /* Sources/Auth/AuthView.swift */; };
+		A10000000000000000000063 /* Sources/UI/CoreViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000038 /* Sources/UI/CoreViews.swift */; };
+		A10000000000000000000064 /* Sources/UI/iOSViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000040 /* Sources/UI/iOSViews.swift */; };
+		A10000000000000000000065 /* Sources/Receipts/ReceiptCameraView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000042 /* Sources/Receipts/ReceiptCameraView.swift */; };
+		A10000000000000000000066 /* Sources/UI/iOSDashboardView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000067 /* Sources/UI/iOSDashboardView.swift */; };
+		A10000000000000000000068 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = A1000000000000000000006A /* Assets.xcassets */; };
+		A10000000000000000000069 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = A1000000000000000000006A /* Assets.xcassets */; };
+		D88B57AD30D4E7180059FB41 /* CryptoKit.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = A10000000000000000000025 /* CryptoKit.framework */; };
+		D88B57AE30D4E7180059FB41 /* SwiftData.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = A10000000000000000000027 /* SwiftData.framework */; };
+		D88B57AF30D4E7180059FB41 /* CloudKit.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = A10000000000000000000028 /* CloudKit.framework */; };
+		D88B57B030D4E7180059FB41 /* Security.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = A10000000000000000000032 /* Security.framework */; };
+		D88B57B130D4E7180059FB41 /* Vision.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = A10000000000000000000044 /* Vision.framework */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
-		A10000000000000000000002 /* LedgerNativeApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Sources/LedgerNativeApp.swift; sourceTree = "<group>"; };
+		A10000000000000000000002 /* Sources/LedgerNativeApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Sources/LedgerNativeApp.swift; sourceTree = "<group>"; };
 		A10000000000000000000003 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
 		A10000000000000000000004 /* Ledger.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = Ledger.app; sourceTree = BUILT_PRODUCTS_DIR; };
-		A1000000000000000000005A /* LedgerNativeiOS.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = LedgerNativeiOS.app; sourceTree = BUILT_PRODUCTS_DIR; };
-		A10000000000000000000015 /* LedgerStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Sources/LedgerStore.swift; sourceTree = "<group>"; };
-		A10000000000000000000017 /* LedgerViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Sources/LedgerViews.swift; sourceTree = "<group>"; };
-		A10000000000000000000019 /* ReceiptSupport.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Sources/ReceiptSupport.swift; sourceTree = "<group>"; };
-		A10000000000000000000020 /* LedgerModels.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Sources/Models/LedgerModels.swift; sourceTree = "<group>"; };
-		A10000000000000000000022 /* LedgerCrypto.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Sources/Crypto/LedgerCrypto.swift; sourceTree = "<group>"; };
+		A10000000000000000000015 /* Sources/LedgerStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Sources/LedgerStore.swift; sourceTree = "<group>"; };
+		A10000000000000000000017 /* Sources/LedgerViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Sources/LedgerViews.swift; sourceTree = "<group>"; };
+		A10000000000000000000019 /* Sources/ReceiptSupport.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Sources/ReceiptSupport.swift; sourceTree = "<group>"; };
+		A10000000000000000000020 /* Sources/Models/LedgerModels.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Sources/Models/LedgerModels.swift; sourceTree = "<group>"; };
+		A10000000000000000000022 /* Sources/Crypto/LedgerCrypto.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Sources/Crypto/LedgerCrypto.swift; sourceTree = "<group>"; };
 		A10000000000000000000025 /* CryptoKit.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = CryptoKit.framework; path = System/Library/Frameworks/CryptoKit.framework; sourceTree = SDKROOT; };
 		A10000000000000000000027 /* SwiftData.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = SwiftData.framework; path = System/Library/Frameworks/SwiftData.framework; sourceTree = SDKROOT; };
 		A10000000000000000000028 /* CloudKit.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = CloudKit.framework; path = System/Library/Frameworks/CloudKit.framework; sourceTree = SDKROOT; };
-		A10000000000000000000030 /* CloudKitSync.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Sources/Sync/CloudKitSync.swift; sourceTree = "<group>"; };
+		A10000000000000000000030 /* Sources/Sync/CloudKitSync.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Sources/Sync/CloudKitSync.swift; sourceTree = "<group>"; };
 		A10000000000000000000032 /* Security.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = Security.framework; path = System/Library/Frameworks/Security.framework; sourceTree = SDKROOT; };
-		A10000000000000000000034 /* AuthManager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Sources/Auth/AuthManager.swift; sourceTree = "<group>"; };
-		A10000000000000000000036 /* AuthView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Sources/Auth/AuthView.swift; sourceTree = "<group>"; };
-		A10000000000000000000038 /* CoreViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Sources/UI/CoreViews.swift; sourceTree = "<group>"; };
-		A10000000000000000000040 /* iOSViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Sources/UI/iOSViews.swift; sourceTree = "<group>"; };
-		A10000000000000000000042 /* ReceiptCameraView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Sources/Receipts/ReceiptCameraView.swift; sourceTree = "<group>"; };
-		A10000000000000000000067 /* iOSDashboardView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Sources/UI/iOSDashboardView.swift; sourceTree = "<group>"; };
+		A10000000000000000000034 /* Sources/Auth/AuthManager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Sources/Auth/AuthManager.swift; sourceTree = "<group>"; };
+		A10000000000000000000036 /* Sources/Auth/AuthView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Sources/Auth/AuthView.swift; sourceTree = "<group>"; };
+		A10000000000000000000038 /* Sources/UI/CoreViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Sources/UI/CoreViews.swift; sourceTree = "<group>"; };
+		A10000000000000000000040 /* Sources/UI/iOSViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Sources/UI/iOSViews.swift; sourceTree = "<group>"; };
+		A10000000000000000000042 /* Sources/Receipts/ReceiptCameraView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Sources/Receipts/ReceiptCameraView.swift; sourceTree = "<group>"; };
 		A10000000000000000000044 /* Vision.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = Vision.framework; path = System/Library/Frameworks/Vision.framework; sourceTree = SDKROOT; };
-		A10000000000000000000049 /* Info-iOS.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info-iOS.plist; sourceTree = "<group>"; };
-		A10000000000000000000051 /* LedgerNativeiOSApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Sources/LedgerNativeiOSApp.swift; sourceTree = "<group>"; };
+		A10000000000000000000049 /* Info-iOS.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = "Info-iOS.plist"; sourceTree = "<group>"; };
+		A10000000000000000000051 /* Sources/LedgerNativeiOSApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Sources/LedgerNativeiOSApp.swift; sourceTree = "<group>"; };
+		A1000000000000000000005A /* LedgerNativeiOS.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = LedgerNativeiOS.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		A10000000000000000000067 /* Sources/UI/iOSDashboardView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Sources/UI/iOSDashboardView.swift; sourceTree = "<group>"; };
+		A1000000000000000000006A /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -78,18 +85,15 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
-/* End PBXFrameworksBuildPhase section */
-
-/* Begin PBXFrameworksBuildPhase section */
 		A10000000000000000000058 /* Frameworks */ = {
 			isa = PBXFrameworksBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
-				A10000000000000000000024 /* CryptoKit.framework in Frameworks */,
-				A10000000000000000000026 /* SwiftData.framework in Frameworks */,
-				A10000000000000000000029 /* CloudKit.framework in Frameworks */,
-				A10000000000000000000033 /* Security.framework in Frameworks */,
-				A10000000000000000000046 /* Vision.framework in Frameworks */,
+				D88B57AD30D4E7180059FB41 /* CryptoKit.framework in Frameworks */,
+				D88B57AE30D4E7180059FB41 /* SwiftData.framework in Frameworks */,
+				D88B57AF30D4E7180059FB41 /* CloudKit.framework in Frameworks */,
+				D88B57B030D4E7180059FB41 /* Security.framework in Frameworks */,
+				D88B57B130D4E7180059FB41 /* Vision.framework in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -99,26 +103,28 @@
 		A10000000000000000000006 = {
 			isa = PBXGroup;
 			children = (
-				A10000000000000000000002 /* LedgerNativeApp.swift */,
-				A10000000000000000000051 /* LedgerNativeiOSApp.swift */,
-				A10000000000000000000015 /* LedgerStore.swift */,
-				A10000000000000000000017 /* LedgerViews.swift */,
-				A10000000000000000000019 /* ReceiptSupport.swift */,
-				A10000000000000000000020 /* LedgerModels.swift */,
-				A10000000000000000000022 /* LedgerCrypto.swift */,
-				A10000000000000000000030 /* CloudKitSync.swift */,
+				A10000000000000000000002 /* Sources/LedgerNativeApp.swift */,
+				A10000000000000000000051 /* Sources/LedgerNativeiOSApp.swift */,
+				A10000000000000000000015 /* Sources/LedgerStore.swift */,
+				A10000000000000000000017 /* Sources/LedgerViews.swift */,
+				A10000000000000000000019 /* Sources/ReceiptSupport.swift */,
+				A10000000000000000000020 /* Sources/Models/LedgerModels.swift */,
+				A10000000000000000000022 /* Sources/Crypto/LedgerCrypto.swift */,
+				A10000000000000000000030 /* Sources/Sync/CloudKitSync.swift */,
 				A10000000000000000000003 /* Info.plist */,
 				A10000000000000000000049 /* Info-iOS.plist */,
+				A1000000000000000000006A /* Assets.xcassets */,
 				A10000000000000000000025 /* CryptoKit.framework */,
 				A10000000000000000000027 /* SwiftData.framework */,
 				A10000000000000000000028 /* CloudKit.framework */,
 				A10000000000000000000032 /* Security.framework */,
-				A10000000000000000000034 /* AuthManager.swift */,
-				A10000000000000000000036 /* AuthView.swift */,
-				A10000000000000000000038 /* CoreViews.swift */,
-				A10000000000000000000040 /* iOSViews.swift */,
-				A10000000000000000000067 /* iOSDashboardView.swift */,
+				A10000000000000000000034 /* Sources/Auth/AuthManager.swift */,
+				A10000000000000000000036 /* Sources/Auth/AuthView.swift */,
+				A10000000000000000000038 /* Sources/UI/CoreViews.swift */,
+				A10000000000000000000040 /* Sources/UI/iOSViews.swift */,
+				A10000000000000000000067 /* Sources/UI/iOSDashboardView.swift */,
 				A10000000000000000000007 /* Products */,
+				D88B57B230D4E7180059FB41 /* Recovered References */,
 			);
 			sourceTree = "<group>";
 		};
@@ -129,6 +135,15 @@
 				A1000000000000000000005A /* LedgerNativeiOS.app */,
 			);
 			name = Products;
+			sourceTree = "<group>";
+		};
+		D88B57B230D4E7180059FB41 /* Recovered References */ = {
+			isa = PBXGroup;
+			children = (
+				A10000000000000000000044 /* Vision.framework */,
+				A10000000000000000000042 /* Sources/Receipts/ReceiptCameraView.swift */,
+			);
+			name = "Recovered References";
 			sourceTree = "<group>";
 		};
 /* End PBXGroup section */
@@ -209,6 +224,15 @@
 			isa = PBXResourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				A10000000000000000000068 /* Assets.xcassets in Resources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		A10000000000000000000059 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				A10000000000000000000069 /* Assets.xcassets in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -219,58 +243,44 @@
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
-				A10000000000000000000001 /* LedgerNativeApp.swift in Sources */,
-				A10000000000000000000014 /* LedgerStore.swift in Sources */,
-				A10000000000000000000016 /* LedgerViews.swift in Sources */,
-				A10000000000000000000018 /* ReceiptSupport.swift in Sources */,
-				A10000000000000000000021 /* LedgerModels.swift in Sources */,
-				A10000000000000000000023 /* LedgerCrypto.swift in Sources */,
-				A10000000000000000000031 /* CloudKitSync.swift in Sources */,
-				A10000000000000000000035 /* AuthManager.swift in Sources */,
-				A10000000000000000000037 /* AuthView.swift in Sources */,
-				A10000000000000000000039 /* CoreViews.swift in Sources */,
-				A10000000000000000000041 /* iOSViews.swift in Sources */,
+				A10000000000000000000001 /* Sources/LedgerNativeApp.swift in Sources */,
+				A10000000000000000000014 /* Sources/LedgerStore.swift in Sources */,
+				A10000000000000000000016 /* Sources/LedgerViews.swift in Sources */,
+				A10000000000000000000018 /* Sources/ReceiptSupport.swift in Sources */,
+				A10000000000000000000021 /* Sources/Models/LedgerModels.swift in Sources */,
+				A10000000000000000000023 /* Sources/Crypto/LedgerCrypto.swift in Sources */,
+				A10000000000000000000031 /* Sources/Sync/CloudKitSync.swift in Sources */,
+				A10000000000000000000035 /* Sources/Auth/AuthManager.swift in Sources */,
+				A10000000000000000000037 /* Sources/Auth/AuthView.swift in Sources */,
+				A10000000000000000000039 /* Sources/UI/CoreViews.swift in Sources */,
+				A10000000000000000000041 /* Sources/UI/iOSViews.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
-/* End PBXSourcesBuildPhase section */
-
-/* Begin PBXSourcesBuildPhase section */
 		A10000000000000000000057 /* Sources */ = {
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
-				A10000000000000000000052 /* LedgerNativeiOSApp.swift in Sources */,
-				A1000000000000000000005B /* LedgerStore.swift in Sources (iOS) */,
-				A1000000000000000000005C /* LedgerViews.swift in Sources (iOS) */,
-				A1000000000000000000005D /* ReceiptSupport.swift in Sources (iOS) */,
-				A1000000000000000000005E /* LedgerModels.swift in Sources (iOS) */,
-				A1000000000000000000005F /* LedgerCrypto.swift in Sources (iOS) */,
-				A10000000000000000000060 /* CloudKitSync.swift in Sources (iOS) */,
-				A10000000000000000000061 /* AuthManager.swift in Sources (iOS) */,
-				A10000000000000000000062 /* AuthView.swift in Sources (iOS) */,
-				A10000000000000000000063 /* CoreViews.swift in Sources (iOS) */,
-				A10000000000000000000064 /* iOSViews.swift in Sources (iOS) */,
-				A10000000000000000000065 /* ReceiptCameraView.swift in Sources (iOS) */,
-				A10000000000000000000066 /* iOSDashboardView.swift in Sources (iOS) */,
+				A10000000000000000000052 /* Sources/LedgerNativeiOSApp.swift in Sources */,
+				A1000000000000000000005B /* Sources/LedgerStore.swift in Sources */,
+				A1000000000000000000005C /* Sources/LedgerViews.swift in Sources */,
+				A1000000000000000000005D /* Sources/ReceiptSupport.swift in Sources */,
+				A1000000000000000000005E /* Sources/Models/LedgerModels.swift in Sources */,
+				A1000000000000000000005F /* Sources/Crypto/LedgerCrypto.swift in Sources */,
+				A10000000000000000000060 /* Sources/Sync/CloudKitSync.swift in Sources */,
+				A10000000000000000000061 /* Sources/Auth/AuthManager.swift in Sources */,
+				A10000000000000000000062 /* Sources/Auth/AuthView.swift in Sources */,
+				A10000000000000000000063 /* Sources/UI/CoreViews.swift in Sources */,
+				A10000000000000000000064 /* Sources/UI/iOSViews.swift in Sources */,
+				A10000000000000000000065 /* Sources/Receipts/ReceiptCameraView.swift in Sources */,
+				A10000000000000000000066 /* Sources/UI/iOSDashboardView.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
 /* End PBXSourcesBuildPhase section */
 
-
-/* Begin PBXResourcesBuildPhase section */
-		A10000000000000000000059 /* Resources */ = {
-			isa = PBXResourcesBuildPhase;
-			buildActionMask = 2147483647;
-			files = (
-			);
-			runOnlyForDeploymentPostprocessing = 0;
-		};
-/* End PBXResourcesBuildPhase section */
-
 /* Begin XCBuildConfiguration section */
-		A10000000000000000000010 /* Debug project settings */ = {
+		A10000000000000000000010 /* Debug */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
 				MACOSX_DEPLOYMENT_TARGET = 26.0;
@@ -279,7 +289,7 @@
 			};
 			name = Debug;
 		};
-		A10000000000000000000011 /* Release project settings */ = {
+		A10000000000000000000011 /* Release */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
 				MACOSX_DEPLOYMENT_TARGET = 26.0;
@@ -288,63 +298,77 @@
 			};
 			name = Release;
 		};
-		A10000000000000000000012 /* Debug app settings */ = {
+		A10000000000000000000012 /* Debug */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = Info.plist;
 				PRODUCT_BUNDLE_IDENTIFIER = com.malhuwan.offlineledger;
 				PRODUCT_NAME = Ledger;
-				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
-				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
 				SWIFT_EMIT_LOC_STRINGS = YES;
 			};
 			name = Debug;
 		};
-		A10000000000000000000013 /* Release app settings */ = {
+		A10000000000000000000013 /* Release */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
 				GENERATE_INFOPLIST_FILE = NO;
 				INFOPLIST_FILE = Info.plist;
 				PRODUCT_BUNDLE_IDENTIFIER = com.malhuwan.offlineledger;
 				PRODUCT_NAME = Ledger;
-				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
-				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
 				SWIFT_EMIT_LOC_STRINGS = YES;
 			};
 			name = Release;
 		};
-		A10000000000000000000055 /* Debug iOS app settings */ = {
+		A10000000000000000000055 /* Debug */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
 				CODE_SIGNING_ALLOWED = NO;
 				GENERATE_INFOPLIST_FILE = NO;
-				INFOPLIST_FILE = Info-iOS.plist;
+				INFOPLIST_FILE = "Info-iOS.plist";
+				INFOPLIST_KEY_CFBundleDisplayName = OfflineLedger;
+				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.finance";
 				IPHONEOS_DEPLOYMENT_TARGET = 26.0;
 				PRODUCT_BUNDLE_IDENTIFIER = com.malhuwan.offlineledger;
 				PRODUCT_NAME = LedgerNativeiOS;
 				SDKROOT = iphoneos;
-				SWIFT_VERSION = 5.0;
-				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
-				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
+				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
+				SUPPORTS_MACCATALYST = NO;
+				SUPPORTS_MAC_DESIGNED_FOR_IPHONE_IPAD = NO;
+				SUPPORTS_XR_DESIGNED_FOR_IPHONE_IPAD = NO;
 				SWIFT_EMIT_LOC_STRINGS = YES;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = 1;
 			};
 			name = Debug;
 		};
-		A10000000000000000000056 /* Release iOS app settings */ = {
+		A10000000000000000000056 /* Release */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
+				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
 				CODE_SIGNING_ALLOWED = NO;
 				GENERATE_INFOPLIST_FILE = NO;
-				INFOPLIST_FILE = Info-iOS.plist;
+				INFOPLIST_FILE = "Info-iOS.plist";
+				INFOPLIST_KEY_CFBundleDisplayName = OfflineLedger;
+				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.finance";
 				IPHONEOS_DEPLOYMENT_TARGET = 26.0;
 				PRODUCT_BUNDLE_IDENTIFIER = com.malhuwan.offlineledger;
 				PRODUCT_NAME = LedgerNativeiOS;
 				SDKROOT = iphoneos;
-				SWIFT_VERSION = 5.0;
-				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
-				ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME = AccentColor;
+				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
+				SUPPORTS_MACCATALYST = NO;
+				SUPPORTS_MAC_DESIGNED_FOR_IPHONE_IPAD = NO;
+				SUPPORTS_XR_DESIGNED_FOR_IPHONE_IPAD = NO;
 				SWIFT_EMIT_LOC_STRINGS = YES;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = 1;
 			};
 			name = Release;
 		};
@@ -354,8 +378,8 @@
 		A10000000000000000000009 /* Build configuration list for PBXNativeTarget "LedgerNative" */ = {
 			isa = XCConfigurationList;
 			buildConfigurations = (
-				A10000000000000000000012 /* Debug app settings */,
-				A10000000000000000000013 /* Release app settings */,
+				A10000000000000000000012 /* Debug */,
+				A10000000000000000000013 /* Release */,
 			);
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Release;
@@ -363,8 +387,8 @@
 		A1000000000000000000000D /* Build configuration list for PBXProject "LedgerNative" */ = {
 			isa = XCConfigurationList;
 			buildConfigurations = (
-				A10000000000000000000010 /* Debug project settings */,
-				A10000000000000000000011 /* Release project settings */,
+				A10000000000000000000010 /* Debug */,
+				A10000000000000000000011 /* Release */,
 			);
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Release;
@@ -372,8 +396,8 @@
 		A10000000000000000000054 /* Build configuration list for PBXNativeTarget "LedgerNativeiOS" */ = {
 			isa = XCConfigurationList;
 			buildConfigurations = (
-				A10000000000000000000055 /* Debug iOS app settings */,
-				A10000000000000000000056 /* Release iOS app settings */,
+				A10000000000000000000055 /* Debug */,
+				A10000000000000000000056 /* Release */,
 			);
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Release;

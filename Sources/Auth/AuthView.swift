@@ -1,4 +1,7 @@
 import SwiftUI
+#if os(iOS)
+import UIKit
+#endif
 
 // MARK: - Sign in / create profile view
 
@@ -11,6 +14,14 @@ struct AuthView: View {
     @State private var errorMessage: String?
     @State private var isBusy = false
 
+    private var deviceName: String {
+        #if os(macOS)
+        return "this Mac"
+        #else
+        return UIDevice.current.userInterfaceIdiom == .pad ? "this iPad" : "this iPhone"
+        #endif
+    }
+
     var body: some View {
         VStack(spacing: 16) {
             Spacer(minLength: 0)
@@ -18,22 +29,24 @@ struct AuthView: View {
             VStack(spacing: 7) {
                 Text(createMode ? "Create your profile" : "Welcome to Ledger")
                     .font(.largeTitle.weight(.bold))
-                Text("Your finance data stays on this Mac.")
+                    .multilineTextAlignment(.center)
+                Text("Your finance data stays on \(deviceName).")
                     .foregroundStyle(.secondary)
+                    .multilineTextAlignment(.center)
             }
 
             Form {
                 if createMode {
                     TextField("Full name", text: $fullName)
-                        .autocapitalization(.none)
+                        .noAutocapitalization()
                         .onSubmit { attempt() }
                 }
                 TextField("Username", text: $username)
                     .textContentType(.username)
-                    .autocapitalization(.none)
+                    .noAutocapitalization()
                     .autocorrectionDisabled()
                     .onSubmit { attempt() }
-                SecureField(createMode ? "Password (unlocks on other Macs)" : "Password (if set)", text: $password)
+                SecureField(createMode ? "Password (optional)" : "Password (if set)", text: $password)
                     .textContentType(.password)
                     .onSubmit { attempt() }
 
@@ -57,7 +70,7 @@ struct AuthView: View {
                 }
             }
             .formStyle(.grouped)
-            .frame(maxWidth: 390, maxHeight: 220)
+            .frame(maxWidth: 420)
 
             Button(createMode ? "I already have a profile" : "Create a profile") {
                 createMode.toggle()
@@ -65,11 +78,11 @@ struct AuthView: View {
                 errorMessage = nil
             }
             .buttonStyle(.plain)
-            .foregroundStyle(.blue)
+            .foregroundStyle(.tint)
 
             Text(createMode
-                 ? "Without a password, anyone with access to this Mac can sign in, and the profile cannot be unlocked on other Macs."
-                 : "Without a password, anyone with access to this Mac can sign in.")
+                 ? "Without a password, anyone with access to \(deviceName) can sign in, and the profile cannot be unlocked on other devices."
+                 : "Without a password, anyone with access to \(deviceName) can sign in.")
                 .font(.caption)
                 .foregroundStyle(.secondary)
                 .multilineTextAlignment(.center)
@@ -83,9 +96,9 @@ struct AuthView: View {
 
     private func attempt() {
         guard !isBusy && !username.isEmpty else { return }
+        isBusy = true
+        errorMessage = nil
         Task {
-            isBusy = true
-            errorMessage = nil
             defer { isBusy = false }
 
             do {
@@ -95,11 +108,7 @@ struct AuthView: View {
                     _ = try await auth.signIn(username: username, password: password)
                 }
             } catch {
-                if let authError = error as? AuthError {
-                    errorMessage = authError.localizedDescription
-                } else {
-                    errorMessage = error.localizedDescription
-                }
+                errorMessage = error.localizedDescription
             }
         }
     }
@@ -109,5 +118,5 @@ struct AuthView: View {
 
 #Preview {
     AuthView()
-        .environmentObject(AuthManager.shared)
+        .environmentObject(AuthManager())
 }

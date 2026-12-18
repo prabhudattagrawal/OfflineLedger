@@ -453,12 +453,12 @@ private struct SignInView: View {
             Form {
                 if createMode {
                     TextField("Full name", text: $fullName)
-                        .autocapitalization(.none)
+                        .noAutocapitalization()
                         .onSubmit { attempt() }
                 }
                 TextField("Username", text: $username)
                     .textContentType(.username)
-                    .autocapitalization(.none)
+                    .noAutocapitalization()
                     .autocorrectionDisabled()
                     .onSubmit { attempt() }
                 SecureField(createMode ? "Password (unlocks on other Macs)" : "Password (if set)", text: $password)
@@ -902,13 +902,13 @@ private struct ReceiptCaptureSheet: View {
                         }
                     }
                     TextField("Merchant", text: $merchant)
-                        .autocapitalization(.none)
+                        .noAutocapitalization()
                     TextField("Description", text: $description)
-                        .autocapitalization(.none)
+                        .noAutocapitalization()
                     TextField("Total (INR)", text: $amountText)
-                        .autocapitalization(.none)
+                        .noAutocapitalization()
                     TextField("Date (YYYY-MM-DD)", text: $receiptDate)
-                        .autocapitalization(.none)
+                        .noAutocapitalization()
                     if assumesINR {
                         Text("No currency marker was recognized; this receipt is treated as INR. Verify the total.")
                             .foregroundStyle(.secondary)
@@ -1201,7 +1201,7 @@ private struct ActivityView: View {
             .padding(24)
             HStack {
                 TextField("Search descriptions, payees, tags…", text: $query)
-                    .autocapitalization(.none)
+                    .noAutocapitalization()
                     .textFieldStyle(.roundedBorder)
                     .frame(maxWidth: 320)
                 Picker("Type", selection: $typeFilter) {
@@ -1306,7 +1306,7 @@ private struct RecordListView: View {
             .padding(24)
             HStack {
                 TextField("Search \(title.lowercased())", text: $query)
-                    .autocapitalization(.none)
+                    .noAutocapitalization()
                     .textFieldStyle(.roundedBorder)
                     .frame(maxWidth: 340)
                 Spacer()
@@ -1870,11 +1870,11 @@ private struct NativeRecordEditor: View {
             DatePicker(field.title, selection: dateBinding(field.id), displayedComponents: .date)
         case .amount, .decimal, .integer:
             TextField(field.title, text: binding(field.id))
-                .autocapitalization(.none)
+                .noAutocapitalization()
                 .monospacedDigit()
         case .tags, .text:
             TextField(field.title, text: binding(field.id))
-                .autocapitalization(.none)
+                .noAutocapitalization()
         }
     }
 

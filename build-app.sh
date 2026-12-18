@@ -64,25 +64,6 @@ else
   echo "warning: install them with: brew install tesseract dylibbundler" >&2
 fi
 
-ICONSET="$ROOT/build/AppIcon.iconset"
-/bin/mkdir -p "$ICONSET"
-for size in 16 32 128 256 512; do
-  /usr/bin/sips -s format png -z "$size" "$size" "$ROOT/Resources/AppIcon.png" \
-    --out "$ICONSET/icon_${size}x${size}.png" >/dev/null
-  /usr/bin/sips -s format png -z "$((size * 2))" "$((size * 2))" "$ROOT/Resources/AppIcon.png" \
-    --out "$ICONSET/icon_${size}x${size}@2x.png" >/dev/null
-done
-/bin/mkdir -p "$ROOT/build/AssetCatalog"
-/usr/bin/xcrun actool \
-  --compile "$ROOT/build/AssetCatalog" \
-  --platform macosx \
-  --minimum-deployment-target 26.0 \
-  --app-icon AppIcon \
-  --output-partial-info-plist "$ROOT/build/AssetCatalog/PartialInfo.plist" \
-  "$ROOT/Assets.xcassets"
-/bin/cp "$ROOT/build/AssetCatalog/Assets.car" "$APP/Contents/Resources/Assets.car"
-/usr/bin/iconutil -c icns -o "$APP/Contents/Resources/AppIcon.icns" "$ICONSET"
-
 /bin/bash "$APP/Contents/Resources/setup-private-runtime.sh"
 
 /usr/libexec/PlistBuddy -c "Set :CFBundleName OfflineLedger" "$APP/Contents/Info.plist"

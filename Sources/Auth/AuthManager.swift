@@ -6,7 +6,7 @@ import SwiftData
 
 // MARK: - Authentication errors
 
-enum AuthError: Error {
+enum AuthError: Error, LocalizedError, Equatable {
     case userNotFound
     case wrongPassword
     case passwordRequired
@@ -17,21 +17,35 @@ enum AuthError: Error {
     case keyUnwrapFailed
     case sessionExpired
     case unknown(String)
+
+    var errorDescription: String? {
+        switch self {
+        case .userNotFound: return "No profile found with that username."
+        case .wrongPassword: return "Incorrect password."
+        case .passwordRequired: return "Enter a password."
+        case .passwordTooShort: return "Password must be between 8 and 256 characters."
+        case .usernameInvalid: return "Username must be 2–20 characters, using letters, numbers, hyphens or underscores, and start with a letter or number."
+        case .usernameTaken: return "That username is already taken."
+        case .profileLocked: return "Too many failed attempts. Try again in 15 minutes."
+        case .keyUnwrapFailed: return "Could not unlock the encrypted data key."
+        case .sessionExpired: return "Your session expired. Sign in again."
+        case .unknown(let message): return message
+        }
+    }
 }
 
 // MARK: - Authentication manager
 
 @MainActor
 final class AuthManager: ObservableObject {
-    static let shared = AuthManager()
-
-    // Injected by the app entry point (LedgerNativeApp)
+    // Injected by the app entry point
     var modelContext: ModelContext?
 
     // Session
     @Published var currentProfileID: String?
     @Published var sessionStart: Date?
     let sessionTimeout: TimeInterval = 12 * 60 * 60 // 12 hours
+    private var sessionTimer: Timer?
 
     // Login attempt tracking
     private var loginAttempts: [String: Int] = [:]        // usernameKey -> failure count
@@ -69,7 +83,7 @@ final class AuthManager: ObservableObject {
     // MARK: - Session
 
     var isSignedIn: Bool {
-        currentProfileID != nil
+        currentProfileID != nil && sessionValid
     }
 
     var sessionValid: Bool {
@@ -78,8 +92,31 @@ final class AuthManager: ObservableObject {
     }
 
     func signOut() {
+        sessionTimer?.invalidate()
+        sessionTimer = nil
         currentProfileID = nil
         sessionStart = nil
+    }
+
+    private func beginSession(for profileID: String) {
+        currentProfileID = profileID
+        sessionStart = .now
+        sessionTimer?.invalidate()
+        sessionTimer = Timer.scheduledTimer(withTimeInterval: 30, repeats: true) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                _ = self?.enforceSessionValidity()
+            }
+        }
+    }
+
+    /// Signs out if the 12-hour session has expired. Returns whether the
+    /// session is still valid.
+    @discardableResult
+    func enforceSessionValidity() -> Bool {
+        guard currentProfileID != nil else { return false }
+        if sessionValid { return true }
+        signOut()
+        return false
     }
 
     func checkSession() throws {
@@ -122,8 +159,9 @@ final class AuthManager: ObservableObject {
     // MARK: - Sign in
 
     func signIn(username: String, password: String) async throws -> ProfileModel {
-        try validateUsername(username)
-        let usernameKey = username.lowercased()
+        let trimmed = username.trimmingCharacters(in: .whitespacesAndNewlines)
+        try validateUsername(trimmed)
+        let usernameKey = trimmed.lowercased()
 
         if isLocked(usernameKey: usernameKey) {
             throw AuthError.profileLocked
@@ -137,7 +175,13 @@ final class AuthManager: ObservableObject {
         let descriptor = FetchDescriptor<ProfileModel>(
             predicate: #Predicate { $0.usernameKey == usernameKey }
         )
-        guard let profile = try context.fetch(descriptor).first else {
+        let matches: [ProfileModel]
+        do {
+            matches = try context.fetch(descriptor)
+        } catch {
+            throw AuthError.unknown("Could not read the profile store: \(error.localizedDescription)")
+        }
+        guard let profile = matches.first else {
             recordFailure(usernameKey: usernameKey)
             throw AuthError.userNotFound
         }
@@ -156,46 +200,64 @@ final class AuthManager: ObservableObject {
 
         // Success
         resetFailures(usernameKey: usernameKey)
-        currentProfileID = profile.id
-        sessionStart = .now
+        beginSession(for: profile.id)
         return profile
     }
 
     // MARK: - Create profile
 
     func createProfile(fullName: String, username: String, password: String) async throws -> ProfileModel {
-        try validateUsername(username)
+        let trimmedUsername = username.trimmingCharacters(in: .whitespacesAndNewlines)
+        try validateUsername(trimmedUsername)
         try validatePassword(password)
 
         guard let context = modelContext else {
             throw AuthError.unknown("Data store not initialized.")
         }
 
-        let usernameKey = username.lowercased()
-        let existing = try context.fetch(FetchDescriptor<ProfileModel>(
-            predicate: #Predicate { $0.usernameKey == usernameKey }
-        ))
+        let usernameKey = trimmedUsername.lowercased()
+        let existing: [ProfileModel]
+        do {
+            existing = try context.fetch(FetchDescriptor<ProfileModel>(
+                predicate: #Predicate { $0.usernameKey == usernameKey }
+            ))
+        } catch {
+            throw AuthError.unknown("Could not read the profile store: \(error.localizedDescription)")
+        }
         guard existing.isEmpty else {
             throw AuthError.usernameTaken
         }
 
         // Hash password off main actor to avoid UI freeze
-        let passwordHash = password.isEmpty ? "" : try await Task.detached(priority: .userInitiated) {
-            try AuthPassword.hash(password)
-        }.value
+        let passwordHash: String
+        if password.isEmpty {
+            passwordHash = ""
+        } else {
+            do {
+                passwordHash = try await Task.detached(priority: .userInitiated) {
+                    try AuthPassword.hash(password)
+                }.value
+            } catch {
+                throw AuthError.unknown("Could not secure the password: \(error.localizedDescription)")
+            }
+        }
         let profile = ProfileModel(
-            id: UUID().uuidString,
-            fullName: fullName,
-            username: username,
+            id: UUID().uuidString.lowercased(),
+            fullName: fullName.trimmingCharacters(in: .whitespacesAndNewlines),
+            username: trimmedUsername,
             usernameKey: usernameKey,
             createdAt: Date().formatted(.dateTime.year().month().day()),
             passwordHash: passwordHash
         )
         context.insert(profile)
-        try context.save()
+        do {
+            try context.save()
+        } catch {
+            context.rollback()
+            throw AuthError.unknown("Could not save the profile: \(error.localizedDescription)")
+        }
 
-        currentProfileID = profile.id
-        sessionStart = .now
+        beginSession(for: profile.id)
         return profile
     }
 }
@@ -219,10 +281,8 @@ enum AuthPassword {
         if parts.count == 4,
            parts[0] == "pbkdf2_sha256",
            let iterations = Int(parts[1]),
-           let saltHex = parts[2] as? Substring,
-           let salt = Data(hexString: String(saltHex)),
-           let expectedHex = parts[3] as? Substring,
-           let expected = Data(hexString: String(expectedHex)) {
+           let salt = Data(hexString: String(parts[2])),
+           let expected = Data(hexString: String(parts[3])) {
             let key = AuthPassword.deriveKey(fromPassword: password, salt: salt, iterations: iterations)
             return constantTimeEqual(Data(key), expected)
         }

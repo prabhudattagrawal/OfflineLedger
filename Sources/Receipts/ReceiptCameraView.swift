@@ -1,76 +1,126 @@
 import SwiftUI
 import AVFoundation
-import Vision
-import CoreImage
+import SwiftData
 
 // MARK: - Receipt camera capture view (iOS)
 
 struct ReceiptCameraView: View {
     @StateObject private var cameraViewModel = ReceiptCameraViewModel()
-    @State private var showingResult = false
-    @State private var recognizedText = ""
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
-        ZStack {
-            ReceiptCameraPreview(session: cameraViewModel.session)
-                .ignoresSafeArea()
-
-            VStack {
-                Spacer()
-
-                VStack(spacing: 12) {
-                    Text("Position receipt in frame")
-                        .font(.headline)
-                        .foregroundStyle(.white)
-                    Text("Tap to capture")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                }
-                .padding()
-                .background(Color.black.opacity(0.6))
-                .cornerRadius(12)
-
-                Spacer().frame(height: 30)
-
-                Button {
-                    Task {
-                        await cameraViewModel.captureAndRecognize()
-                        recognizedText = cameraViewModel.recognizedText
-                        showingResult = !recognizedText.isEmpty
-                    }
-                } label: {
-                    RoundedRectangle(cornerRadius: 40)
-                        .fill(Color.white)
-                        .frame(width: 72, height: 72)
-                        .overlay(
-                            RoundedRectangle(cornerRadius: 36)
-                                .stroke(Color.black, lineWidth: 4)
-                        )
-                }
-                .disabled(cameraViewModel.isBusy)
-
-                if cameraViewModel.isBusy {
-                    ProgressView()
-                        .scaleEffect(1.2)
-                }
-
-                Spacer().frame(height: 30)
+        Group {
+            if let draft = cameraViewModel.draft {
+                ReceiptResultView(
+                    draft: draft,
+                    onCancel: {
+                        cameraViewModel.draft = nil
+                        Task { await cameraViewModel.start() }
+                    },
+                    onSaved: { dismiss() }
+                )
+            } else {
+                cameraContent
             }
         }
-        .onAppear {
-            Task { await cameraViewModel.start() }
+        .task {
+            await cameraViewModel.start()
         }
         .onDisappear {
             cameraViewModel.stop()
         }
-        .sheet(isPresented: $showingResult) {
-            ReceiptResultView(text: recognizedText) { confirmed in
-                if confirmed {
-                    showingResult = false
-                    dismiss()
+    }
+
+    @ViewBuilder
+    private var cameraContent: some View {
+        ZStack {
+            Color.black.ignoresSafeArea()
+
+            switch cameraViewModel.state {
+            case .idle, .requesting:
+                ProgressView("Starting camera…")
+                    .tint(.white)
+                    .foregroundStyle(.white)
+
+            case .unavailable(let message):
+                VStack(spacing: 16) {
+                    Image(systemName: "camera.fill")
+                        .font(.largeTitle)
+                    Text(message)
+                        .multilineTextAlignment(.center)
+                    Button("Close") { dismiss() }
+                        .buttonStyle(.borderedProminent)
+                }
+                .padding(28)
+                .foregroundStyle(.white)
+
+            case .ready, .capturing:
+                ReceiptCameraPreview(session: cameraViewModel.session)
+                    .ignoresSafeArea()
+
+                VStack {
+                    HStack {
+                        Spacer()
+                        Button {
+                            dismiss()
+                        } label: {
+                            Image(systemName: "xmark.circle.fill")
+                                .font(.title)
+                                .symbolRenderingMode(.hierarchical)
+                                .foregroundStyle(.white)
+                        }
+                        .accessibilityLabel("Close scanner")
+                        .padding()
+                    }
+
+                    Spacer()
+
+                    VStack(spacing: 6) {
+                        Text("Position receipt in frame")
+                            .font(.headline)
+                            .foregroundStyle(.white)
+                        Text("Tap the shutter to capture")
+                            .font(.caption)
+                            .foregroundStyle(.white.opacity(0.8))
+                    }
+                    .padding(12)
+                    .background(Color.black.opacity(0.6), in: RoundedRectangle(cornerRadius: 12))
+
+                    Spacer().frame(height: 24)
+
+                    Button {
+                        Task { await cameraViewModel.captureAndRecognize() }
+                    } label: {
+                        Circle()
+                            .fill(Color.white)
+                            .frame(width: 72, height: 72)
+                            .overlay(
+                                Circle()
+                                    .stroke(Color.black, lineWidth: 4)
+                                    .padding(6)
+                            )
+                    }
+                    .disabled(cameraViewModel.state == .capturing)
+                    .accessibilityLabel("Capture receipt")
+
+                    if cameraViewModel.state == .capturing {
+                        ProgressView("Reading receipt…")
+                            .tint(.white)
+                            .foregroundStyle(.white)
+                            .padding(.top, 8)
+                    }
+
+                    Spacer().frame(height: 28)
                 }
             }
+        }
+        .alert("Could Not Read Receipt", isPresented: Binding(
+            get: { cameraViewModel.captureError != nil },
+            set: { if !$0 { cameraViewModel.captureError = nil } }
+        )) {
+            Button("OK", role: .cancel) { cameraViewModel.captureError = nil }
+        } message: {
+            Text(cameraViewModel.captureError ?? "")
         }
     }
 }
@@ -96,7 +146,7 @@ final class CameraPreviewViewController: UIViewController {
         previewLayer.videoGravity = .resizeAspectFill
     }
 
-    required init?(coder: NSCoder) { fatalError() }
+    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
 
     override func viewDidLoad() {
         super.viewDidLoad()
@@ -109,125 +159,239 @@ final class CameraPreviewViewController: UIViewController {
     }
 }
 
+// MARK: - Receipt draft
+
+struct ReceiptDraft: Identifiable, Equatable {
+    let id = UUID()
+    var merchant: String
+    var description: String
+    var amount: String
+    var date: String
+    var rawText: String
+    var containsNonINRCurrency: Bool
+    var assumesINR: Bool
+}
+
 // MARK: - Camera view model
 
 @MainActor
 final class ReceiptCameraViewModel: ObservableObject {
+    enum CameraState: Equatable {
+        case idle
+        case requesting
+        case ready
+        case capturing
+        case unavailable(String)
+    }
+
     let session = AVCaptureSession()
-    @Published var isBusy = false
-    @Published var recognizedText = ""
+    @Published var state: CameraState = .idle
+    @Published var draft: ReceiptDraft?
+    @Published var captureError: String?
 
     private var output: AVCapturePhotoOutput?
     private var photoDelegate: PhotoCaptureDelegate?
+    private let sessionQueue = DispatchQueue(label: "com.malhuwan.offlineledger.camera.session")
+    private var lifecycleGeneration = 0
 
     func start() async {
-        guard session.inputs.isEmpty else { return }
+        if state == .requesting || state == .capturing { return }
+        if case .unavailable = state { return }
+        if session.inputs.isEmpty == false, session.isRunning, state == .ready { return }
+
+        let generation = lifecycleGeneration
+        state = .requesting
+
+        let authorized: Bool
+        switch AVCaptureDevice.authorizationStatus(for: .video) {
+        case .authorized:
+            authorized = true
+        case .notDetermined:
+            authorized = await AVCaptureDevice.requestAccess(for: .video)
+        default:
+            authorized = false
+        }
+
+        guard generation == lifecycleGeneration else { return }
+        guard authorized else {
+            state = .unavailable("Camera access is off. Enable Camera for OfflineLedger in Settings, or add the transaction manually.")
+            return
+        }
+
+        guard configureSessionIfNeeded() else { return }
+        await startSessionOnQueue()
+
+        guard generation == lifecycleGeneration else {
+            await stopSessionOnQueue()
+            return
+        }
+        state = .ready
+    }
+
+    private func configureSessionIfNeeded() -> Bool {
+        guard session.inputs.isEmpty else { return true }
+
         session.beginConfiguration()
+        session.sessionPreset = .photo
         defer { session.commitConfiguration() }
 
-        guard let device = AVCaptureDevice.default(.builtInWideAngleCamera, for: .video, position: .back),
+        guard let device = AVCaptureDevice.default(.builtInWideAngleCamera, for: .video, position: .back)
+                ?? AVCaptureDevice.default(.builtInWideAngleCamera, for: .video, position: .front),
               let input = try? AVCaptureDeviceInput(device: device),
               session.canAddInput(input) else {
-            return
+            state = .unavailable("No camera is available on this device. Add the transaction manually, or run OfflineLedger on an iPhone.")
+            return false
         }
         session.addInput(input)
 
-        output = AVCapturePhotoOutput()
-        if let output, session.canAddOutput(output) {
-            session.addOutput(output)
+        let photoOutput = AVCapturePhotoOutput()
+        guard session.canAddOutput(photoOutput) else {
+            state = .unavailable("The camera could not be configured. Try again, or add the transaction manually.")
+            return false
         }
+        session.addOutput(photoOutput)
+        output = photoOutput
+        return true
+    }
 
-        // Start running on a background queue to avoid blocking MainActor
-        let sessionToStart = session
-        Task.detached(priority: .userInitiated) {
-            sessionToStart.startRunning()
+    private func startSessionOnQueue() async {
+        let captureSession = session
+        await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+            sessionQueue.async {
+                if !captureSession.isRunning {
+                    captureSession.startRunning()
+                }
+                continuation.resume()
+            }
         }
     }
 
+    private func stopSessionOnQueue() async {
+        let captureSession = session
+        await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+            sessionQueue.async {
+                if captureSession.isRunning {
+                    captureSession.stopRunning()
+                }
+                continuation.resume()
+            }
+        }
+    }
+
+    /// Stops the camera and invalidates any in-flight start. Called when the
+    /// scanner sheet goes away.
     func stop() {
-        session.stopRunning()
+        lifecycleGeneration += 1
+        let captureSession = session
+        sessionQueue.async {
+            if captureSession.isRunning {
+                captureSession.stopRunning()
+            }
+        }
     }
 
-    func capturePhoto() async -> CGImage? {
-        guard !isBusy,
+    private func capturePhoto() async -> Data? {
+        guard session.isRunning,
               let output,
-              let connection = output.connection(with: AVMediaType.video),
+              let connection = output.connection(with: .video),
               connection.isEnabled else { return nil }
 
-        return await withCheckedContinuation { continuation in
-            let delegate = PhotoCaptureDelegate { image in
-                continuation.resume(returning: image)
+        let data: Data? = await withCheckedContinuation { continuation in
+            let delegate = PhotoCaptureDelegate { data in
+                continuation.resume(returning: data)
             }
             self.photoDelegate = delegate
-            let settings = AVCapturePhotoSettings()
-            output.capturePhoto(with: settings, delegate: delegate)
+            output.capturePhoto(with: AVCapturePhotoSettings(), delegate: delegate)
         }
+        photoDelegate = nil
+        return data
     }
 
     func captureAndRecognize() async {
-        isBusy = true
-        defer { isBusy = false }
-        
-        guard let image = await capturePhoto() else { return }
-        await recognizeReceipt(image: image)
-    }
+        guard state == .ready else { return }
+        state = .capturing
+        captureError = nil
 
-    func recognizeReceipt(image: CGImage) async {
-        let request = VNRecognizeTextRequest()
-        request.recognitionLevel = .accurate
-        request.usesLanguageCorrection = true
-
-        let handler = VNImageRequestHandler(cgImage: image, options: [:])
-        do {
-            try handler.perform([request])
-            var lines: [String] = []
-            for observation in request.results ?? [] {
-                lines.append(observation.topCandidates(1).first?.string ?? "")
-            }
-            recognizedText = lines.joined(separator: "\n")
-        } catch {
-            recognizedText = "OCR failed: \(error.localizedDescription)"
+        guard let data = await capturePhoto() else {
+            captureError = "The photo could not be captured. Try again, or add the transaction manually."
+            state = .ready
+            return
         }
-    }
 
-    deinit {
-        // AVCaptureSession.stopRunning() is thread-safe
-        session.stopRunning()
+        do {
+            let recognition = try await ReceiptOCR.read(
+                data: data,
+                isPDF: false,
+                maximumPDFPages: 1,
+                engine: .vision
+            )
+            let aiFields = await ReceiptAI.extractFields(from: recognition.text)
+            let values = ReceiptFieldParser.applySuggestions(
+                from: recognition.text,
+                parsedFields: aiFields,
+                hints: recognition.hints
+            )
+            await stopSessionOnQueue()
+            draft = ReceiptDraft(
+                merchant: values.merchant,
+                description: values.description,
+                amount: values.amount,
+                date: values.date,
+                rawText: recognition.text,
+                containsNonINRCurrency: values.containsNonINRCurrency,
+                assumesINR: values.assumesINR
+            )
+        } catch {
+            captureError = error.localizedDescription
+        }
+        state = .ready
     }
 }
 
 // MARK: - Photo capture delegate
 
 final class PhotoCaptureDelegate: NSObject, AVCapturePhotoCaptureDelegate {
-    private static let ciContext = CIContext()
-    private var continuation: ((CGImage?) -> Void)?
+    private let lock = NSLock()
+    private var completion: ((Data?) -> Void)?
+    private var timeoutItem: DispatchWorkItem?
 
-    init(completion: @escaping (CGImage?) -> Void) {
-        self.continuation = completion
+    init(timeout: TimeInterval = 15, completion: @escaping (Data?) -> Void) {
+        self.completion = completion
+        super.init()
+        let item = DispatchWorkItem { [weak self] in
+            self?.finish(nil)
+        }
+        timeoutItem = item
+        DispatchQueue.global(qos: .userInitiated).asyncAfter(deadline: .now() + timeout, execute: item)
+    }
+
+    private func finish(_ data: Data?) {
+        lock.lock()
+        let completion = self.completion
+        self.completion = nil
+        let timeoutItem = self.timeoutItem
+        self.timeoutItem = nil
+        lock.unlock()
+        timeoutItem?.cancel()
+        completion?(data)
     }
 
     func photoOutput(_ output: AVCapturePhotoOutput,
                      didFinishProcessingPhoto photo: AVCapturePhoto,
                      error: Error?) {
         guard error == nil,
-              let imageData = photo.fileDataRepresentation(),
-              let ciImage = CIImage(data: imageData),
-              let cgImage = PhotoCaptureDelegate.ciContext.createCGImage(ciImage, from: ciImage.extent) else {
-            continuation?(nil)
-            self.continuation = nil
+              let data = photo.fileDataRepresentation() else {
+            finish(nil)
             return
         }
-        continuation?(cgImage)
-        self.continuation = nil
+        finish(data)
     }
 
     func photoOutput(_ output: AVCapturePhotoOutput,
                      didFinishCaptureFor resolvedSettings: AVCaptureResolvedPhotoSettings,
                      error: Error?) {
-        // Resume with nil if capture failed and processing callback never fired
-        if let continuation = continuation, error != nil {
-            continuation(nil)
-            self.continuation = nil
+        if error != nil {
+            finish(nil)
         }
     }
 }
@@ -235,34 +399,161 @@ final class PhotoCaptureDelegate: NSObject, AVCapturePhotoCaptureDelegate {
 // MARK: - Receipt result view
 
 struct ReceiptResultView: View {
-    let text: String
-    let onConfirm: (Bool) -> Void
-    @State private var editedText: String
+    let draft: ReceiptDraft
+    let onCancel: () -> Void
+    let onSaved: () -> Void
 
-    init(text: String, onConfirm: @escaping (Bool) -> Void) {
-        self.text = text
-        self.onConfirm = onConfirm
-        _editedText = State(initialValue: text)
+    @Environment(\.modelContext) private var modelContext
+    @Query(sort: \AccountModel.name) private var accounts: [AccountModel]
+
+    @State private var merchant: String
+    @State private var details: String
+    @State private var amountText: String
+    @State private var date: Date
+    @State private var accountID = ""
+    @State private var errorMessage: String?
+
+    init(draft: ReceiptDraft, onCancel: @escaping () -> Void, onSaved: @escaping () -> Void) {
+        self.draft = draft
+        self.onCancel = onCancel
+        self.onSaved = onSaved
+        _merchant = State(initialValue: draft.merchant)
+        _details = State(initialValue: draft.description)
+        _amountText = State(initialValue: draft.amount)
+        _date = State(initialValue: ledgerParseISODate(draft.date) ?? Date())
+    }
+
+    private var trimmedTitle: String {
+        let detail = details.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !detail.isEmpty { return detail }
+        return merchant.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    private var canSave: Bool {
+        !trimmedTitle.isEmpty
+            && (ledgerParseDecimal(amountText) ?? 0) > 0
+            && accounts.contains { $0.id == accountID }
     }
 
     var body: some View {
         NavigationStack {
-            VStack {
-                TextEditor(text: $editedText)
-                    .font(.system(.body, design: .monospaced))
-                    .padding()
-                Spacer()
+            Form {
+                Section("Receipt details") {
+                    TextField("Merchant", text: $merchant)
+                        .noAutocapitalization()
+                    TextField("Description", text: $details)
+                        .noAutocapitalization()
+                    TextField("Total (INR)", text: $amountText)
+                        .keyboardType(.decimalPad)
+                        .noAutocapitalization()
+                    DatePicker("Date", selection: $date, displayedComponents: .date)
+                }
+
+                Section("Account") {
+                    if accounts.isEmpty {
+                        Text("No accounts available. Add an account from the dashboard first.")
+                            .foregroundStyle(.secondary)
+                    } else {
+                        Picker("Account", selection: $accountID) {
+                            Text("Select account").tag("")
+                            ForEach(accounts, id: \.id) { account in
+                                Text(account.name).tag(account.id)
+                            }
+                        }
+                    }
+                }
+
+                if draft.containsNonINRCurrency || draft.assumesINR {
+                    Section {
+                        Text(draft.containsNonINRCurrency
+                             ? "This receipt appears to use a non-INR currency. It will be saved in INR — check the amount before saving."
+                             : "No currency marker was recognised; this receipt is treated as INR. Check the total before saving.")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                }
+
+                if let errorMessage {
+                    Section {
+                        Text(errorMessage)
+                            .foregroundStyle(.red)
+                            .font(.callout)
+                    }
+                }
             }
-            .navigationTitle("Recognized Text")
+            .navigationTitle("Review Receipt")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .navigationBarLeading) {
-                    Button("Cancel") { onConfirm(false) }
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Back") { onCancel() }
                 }
-                ToolbarItem(placement: .navigationBarTrailing) {
-                    Button("Confirm") { onConfirm(true) }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Save") { save() }
+                        .disabled(!canSave)
                 }
             }
+            .onAppear {
+                if accountID.isEmpty {
+                    accountID = accounts.first?.id ?? ""
+                }
+            }
+        }
+    }
+
+    private func save() {
+        let title = trimmedTitle
+        guard !title.isEmpty else {
+            errorMessage = "Enter a merchant or description."
+            return
+        }
+        guard let amount = ledgerParseDecimal(amountText), amount > 0 else {
+            errorMessage = "Enter a total greater than zero, for example 250 or 250.50."
+            return
+        }
+        guard let account = accounts.first(where: { $0.id == accountID }) else {
+            errorMessage = "Choose an account. If there are none, add an account from the dashboard first."
+            return
+        }
+
+        let now = ISO8601DateFormatter().string(from: Date())
+        let trimmedMerchant = merchant.trimmingCharacters(in: .whitespacesAndNewlines)
+        let transaction = TransactionModel(
+            id: UUID().uuidString.lowercased(),
+            type: "expense",
+            title: title,
+            note: "",
+            amount: amount,
+            date: date,
+            currency: account.currency,
+            accountId: account.id,
+            categoryId: nil,
+            subcategory: nil,
+            payee: trimmedMerchant.isEmpty ? nil : trimmedMerchant,
+            tags: ["receipt"],
+            paymentMethod: nil,
+            attachment: nil,
+            time: nil,
+            timezone: nil,
+            createdAt: now,
+            updatedAt: now,
+            source: "receipt",
+            deletedAt: nil,
+            principalAmount: nil,
+            interestAmount: nil,
+            loanId: nil,
+            transferId: nil,
+            transferToAccountId: nil,
+            relatedTransactionId: nil,
+            generation: UUID(),
+            syncUpdatedAt: Date()
+        )
+        modelContext.insert(transaction)
+        do {
+            try modelContext.save()
+            onSaved()
+        } catch {
+            modelContext.rollback()
+            errorMessage = "Could not save the transaction: \(error.localizedDescription)"
         }
     }
 }

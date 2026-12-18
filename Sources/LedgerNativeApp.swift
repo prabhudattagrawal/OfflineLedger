@@ -5,32 +5,44 @@ import SwiftData
 @main
 struct LedgerNativeApp: App {
     @StateObject private var store = LedgerStore()
-    @StateObject private var auth = AuthManager()
+    @StateObject private var auth: AuthManager
+    @State private var container: ModelContainer?
+    @Environment(\.scenePhase) private var scenePhase
     @AppStorage("ledger.appearance") private var appearance = "system"
+
+    init() {
+        let container = try? LedgerModelContainer.makeModelContainer()
+        let auth = AuthManager()
+        auth.modelContext = container?.mainContext
+        _auth = StateObject(wrappedValue: auth)
+        _container = State(initialValue: container)
+    }
 
     var body: some Scene {
         WindowGroup("OfflineLedger") {
             Group {
-                if auth.isSignedIn {
-                    LedgerRootView()
+                if let container {
+                    rootContent
+                        .modelContainer(container)
                 } else {
-                    AuthView()
+                    LedgerStoreUnavailableView {
+                        let newContainer = try? LedgerModelContainer.makeModelContainer()
+                        container = newContainer
+                        auth.modelContext = newContainer?.mainContext
+                    }
                 }
             }
             .environmentObject(store)
             .environmentObject(auth)
             .task {
-                // Inject SwiftData model context into AuthManager for sign-in/create.
-                do {
-                    let container = try LedgerModelContainer.makeModelContainer()
-                    auth.modelContext = ModelContext(container)
-                    await store.startup()
-                } catch {
-                    // Log error but don't crash - app can still function without SwiftData
-                    print("Failed to create ModelContainer: \(error)")
-                }
+                await store.startup()
             }
             .preferredColorScheme(colorScheme)
+            .onChange(of: scenePhase) { _, phase in
+                if phase == .active {
+                    _ = auth.enforceSessionValidity()
+                }
+            }
         }
         .defaultSize(width: 1280, height: 850)
         .windowResizability(.contentMinSize)
@@ -64,6 +76,15 @@ struct LedgerNativeApp: App {
                 }
                 .keyboardShortcut("r", modifiers: .command)
             }
+        }
+    }
+
+    @ViewBuilder
+    private var rootContent: some View {
+        if auth.isSignedIn {
+            LedgerRootView()
+        } else {
+            AuthView()
         }
     }
 
