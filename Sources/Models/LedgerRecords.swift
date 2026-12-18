@@ -76,6 +76,7 @@ enum LedgerSchema {
             Field(name: "includeInNetWorth", kind: .bool),
             Field(name: "archived", kind: .bool),
             Field(name: "sortOrder", kind: .int),
+            Field(name: "updatedAt", kind: .string),
         ],
         "categories": [
             Field(name: "id", kind: .string),
@@ -83,6 +84,7 @@ enum LedgerSchema {
             Field(name: "type", kind: .string),
             Field(name: "archived", kind: .bool),
             Field(name: "sortOrder", kind: .int),
+            Field(name: "updatedAt", kind: .string),
         ],
         "categoryRules": [
             Field(name: "id", kind: .string),
@@ -91,6 +93,7 @@ enum LedgerSchema {
             Field(name: "categoryId", kind: .string),
             Field(name: "priority", kind: .int),
             Field(name: "enabled", kind: .bool),
+            Field(name: "updatedAt", kind: .string),
         ],
         "budgets": [
             Field(name: "id", kind: .string),
@@ -99,6 +102,7 @@ enum LedgerSchema {
             Field(name: "amount", kind: .money),
             Field(name: "rollover", kind: .bool),
             Field(name: "alertThresholds", kind: .intList),
+            Field(name: "updatedAt", kind: .string),
         ],
         "emis": [
             Field(name: "id", kind: .string),
@@ -111,6 +115,7 @@ enum LedgerSchema {
             Field(name: "original", kind: .money),
             Field(name: "tenureMonths", kind: .int),
             Field(name: "accountId", kind: .string),
+            Field(name: "updatedAt", kind: .string),
         ],
         "investments": [
             Field(name: "id", kind: .string),
@@ -128,6 +133,7 @@ enum LedgerSchema {
             Field(name: "note", kind: .string),
             Field(name: "accountId", kind: .string),
             Field(name: "transferId", kind: .string),
+            Field(name: "updatedAt", kind: .string),
         ],
         "recurring": [
             Field(name: "id", kind: .string),
@@ -144,6 +150,7 @@ enum LedgerSchema {
             Field(name: "enabled", kind: .bool),
             Field(name: "lastPostedDate", kind: .date),
             Field(name: "note", kind: .string),
+            Field(name: "updatedAt", kind: .string),
         ],
     ]
 
@@ -174,9 +181,44 @@ enum LedgerDate {
         isoFormatter.string(from: date)
     }
 
+    static func startOfDay(from date: Date, calendar: Calendar = Calendar(identifier: .gregorian)) -> Date {
+        calendar.startOfDay(for: date)
+    }
+
+    /// Full ISO-8601 timestamp with fractional seconds, used for merge metadata
+    /// and newly created profile records.
+    static func timestampString(from date: Date) -> String {
+        let formatter = ISO8601DateFormatter()
+        formatter.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        return formatter.string(from: date)
+    }
+
     static func date(from string: String) -> Date? {
         guard let date = isoFormatter.date(from: string) else { return nil }
         return isoFormatter.string(from: date) == string ? date : nil
+    }
+
+    /// Parses the formats used across profile rows and snapshot timestamps.
+    static func timestamp(from value: String) -> Date? {
+        let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return nil }
+        let isoFractional = ISO8601DateFormatter()
+        isoFractional.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        if let date = isoFractional.date(from: trimmed) { return date }
+        let iso = ISO8601DateFormatter()
+        iso.formatOptions = [.withInternetDateTime]
+        if let date = iso.date(from: trimmed) { return date }
+        if let date = date(from: trimmed) { return date }
+        for format in ["d MMM yyyy", "dd MMM yyyy", "MMM d, yyyy", "MMM dd, yyyy", "yyyy-MM-dd"] {
+            let formatter = DateFormatter()
+            formatter.locale = Locale(identifier: "en_US_POSIX")
+            formatter.calendar = Calendar(identifier: .gregorian)
+            formatter.timeZone = TimeZone(secondsFromGMT: 0)
+            formatter.dateFormat = format
+            formatter.isLenient = false
+            if let date = formatter.date(from: trimmed) { return date }
+        }
+        return nil
     }
 }
 
@@ -210,6 +252,11 @@ enum LedgerValue {
             guard result.isFinite else { throw LedgerStateError.message("Value must be a finite number.") }
             return result
         }
+        if let decimal = value as? Decimal {
+            let result = NSDecimalNumber(decimal: decimal).doubleValue
+            guard result.isFinite else { throw LedgerStateError.message("Value must be a finite number.") }
+            return result
+        }
         if let text = value as? String {
             guard let result = Double(text.trimmingCharacters(in: .whitespacesAndNewlines)),
                   result.isFinite else {
@@ -222,8 +269,11 @@ enum LedgerValue {
 
     static func int(_ value: Any?) throws -> Int {
         let result = try number(value)
-        guard result == result.rounded(),
-              result >= Double(Int.min), result <= Double(Int.max) else {
+        // Double(Int.max) rounds up to 2^63, so the upper bound must stay
+        // strictly below it or Int(result) traps.
+        guard result.isFinite,
+              result == result.rounded(),
+              result >= Double(Int.min), result < Double(Int.max) else {
             throw LedgerStateError.message("Value must be a whole number.")
         }
         return Int(result)
@@ -236,6 +286,8 @@ enum LedgerValue {
         let decimal: Decimal
         if let number = value as? NSNumber {
             decimal = number.decimalValue
+        } else if let decimalValue = value as? Decimal {
+            decimal = decimalValue
         } else if let text = value as? String {
             let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
             guard !trimmed.isEmpty,
@@ -370,7 +422,7 @@ enum LedgerStateValidator {
                           number.doubleValue.isFinite,
                           number.doubleValue == number.doubleValue.rounded(),
                           number.doubleValue >= Double(Int.min),
-                          number.doubleValue <= Double(Int.max) else {
+                          number.doubleValue < Double(Int.max) else {
                         throw LedgerStateError.message("\(field.name) must be a list of whole numbers.")
                     }
                     ints.append(Int(number.doubleValue))
@@ -400,8 +452,14 @@ enum LedgerStateValidator {
     private static func normalizeMoney(_ field: String, value: Any, table: String,
                                        source: [String: Any]) throws -> NSDecimalNumber {
         var amount: Decimal
+        var legacyNumeric = false
         do {
-            amount = try LedgerValue.decimal(value)
+            if let number = value as? NSNumber, !LedgerValue.isBoolean(number) {
+                amount = number.decimalValue
+                legacyNumeric = true
+            } else {
+                amount = try LedgerValue.decimal(value)
+            }
         } catch {
             throw LedgerStateError.message("\(field) must be numeric.")
         }
@@ -412,15 +470,24 @@ enum LedgerStateValidator {
         var scaled = amount * 100
         var rounded = Decimal()
         NSDecimalRound(&rounded, &scaled, 0, .plain)
-        guard rounded == scaled else {
-            throw LedgerStateError.message("\(field) cannot have more than two decimal places.")
+        if rounded != scaled {
+            // Older numeric JSON payloads can decode 8.03 as 8.029999999999999.
+            // Accept only sub-micro-unit binary noise, never genuine 3dp values.
+            let tolerance = Decimal(string: "0.000001")!
+            if legacyNumeric && abs(scaled - rounded) <= tolerance {
+                amount = rounded / 100
+                scaled = rounded
+            } else {
+                throw LedgerStateError.message("\(field) cannot have more than two decimal places.")
+            }
         }
+        let normalized = NSDecimalNumber(decimal: amount)
         let signedAdjustment = table == "transactions" && field == "amount"
             && (source["type"] as? String) == "adjustment"
         if amount < 0 && !(table == "accounts" && field == "openingBalance") && !signedAdjustment {
             throw LedgerStateError.message("\(field) cannot be negative.")
         }
-        return number
+        return normalized
     }
 
     private static func precheck(table: String, source: [String: Any]) throws {
@@ -846,7 +913,7 @@ enum LedgerCategorySuggestion {
         let rules = (tables["categoryRules"] ?? []).compactMap { rule -> (priority: Int, id: String, rule: [String: Any])? in
             guard let enabled = try? LedgerValue.bool(rule["enabled"]), enabled,
                   let matchType = rule["matchType"] as? String,
-                  ["contains", "startsWith"].contains(matchType),
+                  ["contains", "startsWith", "regex"].contains(matchType),
                   let categoryID = rule["categoryId"] as? String,
                   categories[categoryID] != nil,
                   let id = rule["id"] as? String else { return nil }
@@ -859,11 +926,25 @@ enum LedgerCategorySuggestion {
 
         for entry in rules {
             let rule = entry.rule
-            guard let rawPattern = rule["pattern"] as? String else { continue }
-            let pattern = rawPattern.lowercased()
-            guard !pattern.isEmpty else { continue }
+            guard let rawPattern = rule["pattern"] as? String, !rawPattern.isEmpty else { continue }
             let matchType = rule["matchType"] as? String ?? ""
-            let matched = matchType == "contains" ? text.contains(pattern) : text.hasPrefix(pattern)
+            let matched: Bool
+            switch matchType {
+            case "contains":
+                matched = text.contains(rawPattern.lowercased())
+            case "startsWith":
+                matched = text.hasPrefix(rawPattern.lowercased())
+            case "regex":
+                guard rawPattern.count <= 200,
+                      let regex = try? NSRegularExpression(pattern: rawPattern, options: [.caseInsensitive]) else {
+                    matched = false
+                    break
+                }
+                let range = NSRange(text.startIndex..., in: text)
+                matched = regex.firstMatch(in: text, options: [], range: range) != nil
+            default:
+                matched = false
+            }
             if matched, let categoryID = rule["categoryId"] as? String,
                categories[categoryID] != nil {
                 return categoryID

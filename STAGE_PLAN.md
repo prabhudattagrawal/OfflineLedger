@@ -2,9 +2,11 @@
 
 **Repo:** `https://github.com/prabhudattagrawal/OfflineLedger`
 **Bundle ID:** `com.malhuwan.offlineledger`
-**Current release:** 1.4.0 (build 24), tag `v1.4.0`
-**Next milestone series:** 1.4.1 – 1.4.8 (M1–M8), final commit 1.5.0
-**Platform:** macOS 26.0 (native SwiftUI app), iOS 26 (planned, iPhone 17 Pro)
+**Current release:** 1.4.8 (build 34), M8 hardening saved in the working tree
+**Last committed milestone:** M7 / 1.4.7 build 33, commit `d7de0bd`
+**Next milestone:** 1.5.0 final release preparation
+**Platform:** macOS 26.0 and iOS 26.0 native SwiftUI apps
+**Detailed working state:** see `AGENT_HANDOFF.md`
 
 ---
 
@@ -114,17 +116,17 @@
 
 ### Milestone mapping
 
-| Milestone | Version | Focus |
-|---|---|---|
-| M1 | 1.4.1 | SwiftData native storage + CryptoKit encryption layer + shared bundle ID |
-| M2 | 1.4.2 | CloudKit sync container |
-| M3 | 1.4.3 | iOS sign-in / create profile + auth |
-| M4 | 1.4.4 | iOS SwiftUI core UI |
-| M5 | 1.4.5 | iOS receipt scan camera + Vision |
-| M6 | 1.4.6 | Foundation Models iOS field fill |
-| M7 | 1.4.7 | Mac SwiftData migration + iOS settings export/import |
-| M8 | 1.4.8 | Final integration testing on iPhone 17 Pro + Mac↔iPhone sync validation |
-| Final | 1.5.0 | Release commit |
+| Milestone | Version | Focus | Status |
+|---|---|---|---|
+| M1 | 1.4.1 | SwiftData native storage + CryptoKit encryption layer + shared bundle ID | Complete |
+| M2 | 1.4.2 | CloudKit sync container code | Dormant; CloudKit is not enabled |
+| M3 | 1.4.3 | iOS sign-in / create profile + auth | Complete |
+| M4 | 1.4.4 | iOS SwiftUI core UI | Complete |
+| M5 | 1.4.5 | iOS receipt scan camera + Vision | Complete |
+| M6 | 1.4.6 | Foundation Models iOS field fill | Complete |
+| M7 | 1.4.7 | Mac SwiftData migration + iOS settings export/import | Complete, commit `d7de0bd` |
+| M8 | 1.4.8 | Integration hardening, tests, snapshot/merge fixes, build polish | Code and local tests complete; reviewer re-run and physical iPhone install pending |
+| Final | 1.5.0 | Release commit | Planned |
 
 ### iOS Platform Setup (pre-M6, before building for iPhone)
 
@@ -178,12 +180,16 @@ Before M6 can build for iPhone, the following must be done:
 - Remove Python runtime from `build-app.sh`
 - iOS export/import encrypted snapshots
 - Backup status and CloudKit health UI
+- Completed in commit `d7de0bd`; version remained 1.4.7 build 33
 
-### 1.4.8 — M8: Final integration testing on iPhone 17 Pro
-- End-to-end Mac ↔ iPhone sync validation
-- Receipt scan full flow on iPhone
-- Performance and stability on A19 Pro
-- Bug fixes and polish
+### 1.4.8 — M8: Final integration testing and hardening
+- End-to-end Mac ↔ iPhone snapshot exchange validation using independent stores
+- Receipt scan full flow remains device-dependent and needs physical iPhone testing
+- Performance and stability checks on the target iPhone remain pending
+- Bug fixes and polish from the M7 reviewer pass
+- Decimal-string snapshot money, tombstone preservation, profile-mismatch
+  confirmation, natural-key merge rules, async PBKDF2, persistent lockout,
+  atomic app installation, expanded tests, and documentation
 
 ### 1.5.0 — Final release commit
 - All M1–M8 complete
@@ -197,25 +203,28 @@ Before M6 can build for iPhone, the following must be done:
 | Decision | Value |
 |---|---|
 | Data layer | SwiftData (both Mac and iPhone) |
-| Sync | Apple `NSPersistentCloudKitContainer`, private database |
+| Sync | Not enabled; encrypted snapshot export/import is the current transfer path |
+| CloudKit code | Dormant mapping helpers only; SwiftData uses `cloudKitDatabase: .none` |
 | Bundle ID | Shared `com.malhuwan.offlineledger` |
-| Encryption | CryptoKit (AES-GCM, PBKDF2 310k iterations) |
-| Storage format | SwiftData-native + encrypted local snapshots |
-| Migration | Start fresh (no Parquet import tool) |
+| Encryption | CryptoKit AES-256-GCM; PBKDF2-SHA256 310,000 iterations for snapshot passphrase derivation |
+| Storage format | SwiftData-native + encrypted `.ledgerbackup` snapshots |
+| Migration | Start fresh for SwiftData; no legacy Parquet import tool |
 | Mac target | SwiftUI + SwiftData, macOS 26 |
 | iPhone target | SwiftUI + SwiftData, iOS 26 |
 | App targets | Dual targets in one Xcode project, shared code with `#if os(macOS)` / `#if os(iOS)` guards |
-| Platform-specific code | Receipt camera (iOS only), About panel/AppKit (macOS only), shared SwiftData/CloudKit/Auth (both) |
+| Platform-specific code | Receipt camera (iOS only), About panel/AppKit (macOS only), shared SwiftData/Auth (both) |
 
 ---
 
-## Cross-Platform Security Model (unchanged from Stage 1)
+## Cross-Platform Security Model (current)
 
-- Profile password → PBKDF2 (310,000 iterations) → key encryption key → AES-GCM wraps 256-bit data key
-- Encrypted key wrapper stored in CloudKit; password itself never stored
-- Passwordless profile = device-locked (local key only)
-- Same username + password unlocks the same ledger on any signed-in Mac or iPhone
-- iCloud Drive sync is eventual; avoid editing the same profile on two devices simultaneously
+- Profile password, when set, is hashed locally with PBKDF2-SHA256 (310,000 iterations); the password itself is never stored.
+- Profiles and ledger rows are stored in the local SwiftData store on each device.
+- Encrypted snapshots use a separate passphrase → PBKDF2-SHA256 (310,000 iterations) → AES-256-GCM.
+- Snapshot passphrases are never stored and cannot be recovered.
+- A passwordless profile can be opened by anyone with access to that device.
+- CloudKit key wrapping and automatic cross-device profile unlock are not enabled; use encrypted snapshot export/import to move data.
+- Cross-profile snapshot imports require explicit user confirmation and merge categories by natural key rather than overwriting target rows.
 
 ---
 
@@ -224,7 +233,7 @@ Before M6 can build for iPhone, the following must be done:
 - No localhost server or `URLSession` in the native app; IPC only
 - Ad-hoc code signing only; no Developer ID or notarization
 - Bundle identifier stays `com.malhuwan.offlineledger`
-- Public repo must not contain the literal phrase "Malhuwan Solutions"; the bundle ID is the only allowed "malhuwan" string
+- Public repo must not contain the forbidden company phrase; the bundle ID is the only allowed "malhuwan" string
 - README, LICENSE, and `.gitignore` edited only when necessary
 - User data under `~/Library/Application Support/Ledger` must never be deleted without a backup and explicit request
 - Recurring schedules are not expenses; a due entry must be posted explicitly

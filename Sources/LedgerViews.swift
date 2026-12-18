@@ -466,7 +466,7 @@ private struct SignInView: View {
                     .noAutocapitalization()
                     .autocorrectionDisabled()
                     .onSubmit { attempt() }
-                SecureField(createMode ? "Password (unlocks on other Macs)" : "Password (if set)", text: $password)
+                SecureField(createMode ? "Password (optional)" : "Password (if set)", text: $password)
                     .textContentType(.password)
                     .onSubmit { attempt() }
                 Button(createMode ? "Create profile" : "Sign in") {
@@ -495,7 +495,7 @@ private struct SignInView: View {
             }
             .buttonStyle(.plain)
             .foregroundStyle(Color.ledgerAccent)
-            Text("Without a password, anyone with access to this Mac can sign in, and the profile cannot be unlocked on other Macs.")
+            Text("Without a password, anyone with access to this device can sign in. Snapshots use their own passphrase.")
                 .font(.caption)
                 .foregroundStyle(.secondary)
                 .multilineTextAlignment(.center)
@@ -1137,8 +1137,8 @@ private struct ReceiptCaptureSheet: View {
             "attachment": NSNull(),
             "time": "",
             "timezone": TimeZone.current.identifier,
-            "createdAt": ISO8601DateFormatter().string(from: .now),
-            "updatedAt": ISO8601DateFormatter().string(from: .now),
+            "createdAt": LedgerDate.timestampString(from: .now),
+            "updatedAt": LedgerDate.timestampString(from: .now),
             "source": "receipt",
             "deletedAt": NSNull(),
             "principalAmount": NSNull(),
@@ -1572,6 +1572,15 @@ private struct SettingsView: View {
             NativeRecordEditor(selection: selection, store: store)
                 .environmentObject(store)
         }
+        .alert("Different Profile Snapshot", isPresented: Binding(
+            get: { store.profileMismatchPrompt != nil },
+            set: { if !$0 { store.cancelProfileMismatchImport() } }
+        )) {
+            Button("Import Anyway") { Task { await store.confirmProfileMismatchImport() } }
+            Button("Cancel", role: .cancel) { store.cancelProfileMismatchImport() }
+        } message: {
+            Text(store.profileMismatchPrompt ?? "")
+        }
     }
 
     private func categoryName(_ id: String) -> String {
@@ -1913,8 +1922,28 @@ private struct NativeRecordEditor: View {
             let text = values[field.id] ?? ""
             switch field.kind {
             case .toggle: record[field.id] = text == "true"
-            case .amount, .decimal: record[field.id] = Double(text.replacingOccurrences(of: ",", with: "")) ?? 0
-            case .integer: record[field.id] = Int(text) ?? 0
+            case .amount:
+                let cleaned = text.replacingOccurrences(of: ",", with: "")
+                    .trimmingCharacters(in: .whitespacesAndNewlines)
+                if cleaned.isEmpty {
+                    record[field.id] = 0
+                } else if let decimal = ledgerParseDecimal(cleaned) {
+                    record[field.id] = NSDecimalNumber(decimal: decimal)
+                } else {
+                    // Let validation report the exact invalid/more-than-2dp value.
+                    record[field.id] = cleaned
+                }
+            case .decimal:
+                let cleaned = text.replacingOccurrences(of: ",", with: "")
+                    .trimmingCharacters(in: .whitespacesAndNewlines)
+                if cleaned.isEmpty {
+                    record[field.id] = 0
+                } else if let decimal = Decimal(string: cleaned, locale: Locale(identifier: "en_US_POSIX")) {
+                    record[field.id] = NSDecimalNumber(decimal: decimal)
+                } else {
+                    record[field.id] = cleaned
+                }
+            case .integer: record[field.id] = Int(text.trimmingCharacters(in: .whitespacesAndNewlines)) ?? 0
             case .tags:
                 if field.id == "alertThresholds" {
                     record[field.id] = text.split(separator: ",").compactMap { Int($0.trimmingCharacters(in: .whitespaces)) }
@@ -1969,19 +1998,25 @@ private struct NativeRecordEditor: View {
                 record["transferId"] = NSNull()
             }
             if type == "adjustment" {
-                record["amount"] = abs(amount(record["amount"])) * ((values["amount"] ?? "").hasPrefix("-") ? -1 : 1)
+                let rawAmount = (record["amount"] as? NSNumber)?.decimalValue
+                    ?? LedgerStateValidator.decimalFromAny(record["amount"])
+                    ?? 0
+                let magnitude = rawAmount < 0 ? -rawAmount : rawAmount
+                let isNegative = (values["amount"] ?? "")
+                    .trimmingCharacters(in: .whitespacesAndNewlines).hasPrefix("-")
+                record["amount"] = NSDecimalNumber(decimal: isNegative ? -magnitude : magnitude)
                 record["category"] = "Adjustment"
                 record["categoryId"] = NSNull()
             }
             record["source"] = record["source"] ?? "manual"
-            record["createdAt"] = record["createdAt"] ?? ISO8601DateFormatter().string(from: .now)
-            record["updatedAt"] = ISO8601DateFormatter().string(from: .now)
+            record["createdAt"] = record["createdAt"] ?? LedgerDate.timestampString(from: .now)
+            record["updatedAt"] = LedgerDate.timestampString(from: .now)
         }
         if selection.table == .investments {
             record["name"] = values["title"] ?? ""
             record["kind"] = values["category"] ?? "Other"
             record["type"] = "investment"
-            record["amount"] = number(record["cost"]) ?? 0
+            record["amount"] = record["cost"] ?? NSDecimalNumber(value: 0)
             record["updated"] = values["date"] ?? dateString(.now)
             record["accountId"] = values["accountId"].flatMap { $0.isEmpty ? nil : $0 } ?? NSNull()
         }
@@ -2000,7 +2035,16 @@ private struct NativeRecordEditor: View {
             record["sortOrder"] = store.rows("categories").count
         }
         if selection.table == .accounts {
-            record["openingBalance"] = Double(values["openingBalance"] ?? "") ?? 0
+            let cleaned = (values["openingBalance"] ?? "")
+                .replacingOccurrences(of: ",", with: "")
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+            if cleaned.isEmpty {
+                record["openingBalance"] = 0
+            } else if let decimal = ledgerParseDecimal(cleaned) {
+                record["openingBalance"] = NSDecimalNumber(decimal: decimal)
+            } else {
+                record["openingBalance"] = cleaned
+            }
             record["includeInNetWorth"] = values["includeInNetWorth"] == "true"
             record["archived"] = values["archived"] == "true"
         }
@@ -2132,7 +2176,7 @@ extension LedgerStore {
                         "loanId": NSNull(), "transferToAccountId": NSNull(), "transferId": NSNull(),
                         "relatedTransactionId": NSNull(), "subcategory": "", "payee": "", "tags": [String](),
                         "paymentMethod": "", "attachment": NSNull(), "time": "", "timezone": TimeZone.current.identifier,
-                        "createdAt": ISO8601DateFormatter().string(from: .now), "updatedAt": ISO8601DateFormatter().string(from: .now),
+                        "createdAt": LedgerDate.timestampString(from: .now), "updatedAt": LedgerDate.timestampString(from: .now),
                         "source": "recurring", "deletedAt": NSNull(), "principalAmount": NSNull(), "interestAmount": NSNull(),
                     ])
                     posted += 1

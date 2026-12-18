@@ -278,7 +278,9 @@ final class InvestmentModel: LedgerInvestment {
     var value: Decimal
     var amount: Decimal
     var date: Date
-    var updated: String
+    // SwiftData's generated persistence code crashes for a property named
+    // `updated`; the snapshot row key remains `updated` for compatibility.
+    var investmentUpdated: String
     var note: String?
     var accountId: String
     var transferId: String?
@@ -302,7 +304,7 @@ final class InvestmentModel: LedgerInvestment {
         self.value = value
         self.amount = amount
         self.date = date
-        self.updated = updated
+        self.investmentUpdated = updated
         self.note = note
         self.accountId = accountId
         self.transferId = transferId
@@ -424,6 +426,20 @@ enum LedgerModelContainer {
             ))
         }
         return true
+    }
+
+    private static let seededDefaultsKey = "ledger.defaultCategoriesSeededProfileIDs"
+
+    static func markDefaultCategoriesSeeded(for profileID: String) {
+        guard !profileID.isEmpty else { return }
+        var ids = Set(UserDefaults.standard.stringArray(forKey: seededDefaultsKey) ?? [])
+        guard ids.insert(profileID).inserted else { return }
+        UserDefaults.standard.set(Array(ids).sorted(), forKey: seededDefaultsKey)
+    }
+
+    static func hasSeededDefaultCategories(for profileID: String) -> Bool {
+        let ids = Set(UserDefaults.standard.stringArray(forKey: seededDefaultsKey) ?? [])
+        return ids.contains(profileID)
     }
 
     /// Stable IDs let encrypted snapshots merge default categories across

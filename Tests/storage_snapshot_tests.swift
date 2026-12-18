@@ -374,7 +374,8 @@ struct StorageSnapshotTests {
             try LedgerModelContainer.ensureDefaultCategories(for: recipient.id, in: context)
             try context.save()
             _ = try LedgerDataService.importSnapshot(
-                into: context, profileID: recipient.id, data: snapshot, passphrase: passphrase
+                into: context, profileID: recipient.id, data: snapshot, passphrase: passphrase,
+                allowProfileMismatch: true
             )
             let imported = try LedgerDataService.loadTables(from: context, profileID: recipient.id)
             check(tableRows(imported, "accounts").count == 2
@@ -390,7 +391,8 @@ struct StorageSnapshotTests {
 
             // Importing the same snapshot again should be a no-op merge.
             let counts = try LedgerDataService.importSnapshot(
-                into: context, profileID: recipient.id, data: snapshot, passphrase: passphrase
+                into: context, profileID: recipient.id, data: snapshot, passphrase: passphrase,
+                allowProfileMismatch: true
             )
             check(counts.values.reduce(0, +) == 0, "re-importing the same snapshot makes no changes")
 
@@ -414,6 +416,460 @@ struct StorageSnapshotTests {
             check((forward.tables["transactions"]?.first?["title"] as? String) == "New"
                     && (reverse.tables["transactions"]?.first?["title"] as? String) == "New",
                   "newer updatedAt wins deterministically in both merge directions")
+
+            // MARK: Reviewer regression coverage
+
+            do {
+                // Money values survive JSON round-trips without binary-fraction artifacts.
+                let moneyCases: [(Any, String)] = [
+                    (8.03, "8.03"),
+                    (0.01, "0.01"),
+                    ("123456789012345.67", "123456789012345.67"),
+                    ("-12.34", "-12.34"),
+                ]
+                for (index, moneyCase) in moneyCases.enumerated() {
+                    let raw = moneyCase.0
+                    let expected = moneyCase.1
+                    let row = try LedgerStateValidator.normalizeRecord(
+                        table: "transactions",
+                        source: transactionRow(id: "money-\(index)", type: raw is String ? "adjustment" : "expense",
+                                               amount: raw, categoryId: raw is String ? nil : "cat-exp")
+                    )
+                    guard let amount = row["amount"] as? NSDecimalNumber else {
+                        failures += 1
+                        print("FAIL: money value \(expected) did not normalize to a decimal")
+                        continue
+                    }
+                    check(amount.decimalValue == Decimal(string: expected),
+                          "money value \(expected) round-trips exactly")
+                }
+                checkThrows("reject 1e18 money value") {
+                    _ = try LedgerStateValidator.normalizeRecord(
+                        table: "transactions",
+                        source: transactionRow(id: "money-huge", amount: 1_000_000_000_000_000_000)
+                    )
+                }
+
+                // Whole-number parsing stays strictly below Int.max.
+                checkThrows("reject 2^63 as a whole number") {
+                    _ = try LedgerValue.int(9_223_372_036_854_775_808.0)
+                }
+                let nearMax = Double(Int.max - 4096)
+                let nearMaxInt = try? LedgerValue.int(nearMax)
+                check(nearMaxInt == 9_223_372_036_854_771_712,
+                      "large whole number near Int.max is accepted")
+                checkThrows("reject 2^63 in an int list") {
+                    _ = try LedgerStateValidator.normalizeRecord(table: "budgets", source: [
+                        "id": "budget-int-list", "period": "2026-01", "categoryId": NSNull(),
+                        "amount": 100, "rollover": false,
+                        "alertThresholds": [9_223_372_036_854_775_808.0],
+                    ])
+                }
+
+                // Regex category rules are applied by the suggestion engine.
+                var regexTables = try LedgerStateValidator.normalizeState(rawState())
+                regexTables["categoryRules"] = [[
+                    "id": "rule-regex", "pattern": #"^cafe\s+\d+$"#, "matchType": "regex",
+                    "categoryId": "cat-exp", "priority": 1, "enabled": true,
+                ]]
+                check(LedgerCategorySuggestion.suggest(
+                    merchant: "Cafe 42", description: "", tables: regexTables
+                ) == "cat-exp", "regex category rule matches suggestion text")
+
+                // Soft deletes stay present for snapshots while UI-facing rows hide them.
+                let softDeleted = TransactionModel(
+                    id: "soft-deleted-expense", type: "expense", title: "Deleted lunch",
+                    note: "", amount: Decimal(string: "12.34")!, date: LedgerDate.date(from: "2026-12-18")!,
+                    currency: "INR", accountId: accountID, categoryId: expenseCategoryID,
+                    createdAt: "2026-12-18T10:00:00Z", updatedAt: "2026-12-18T12:00:00Z",
+                    source: "test", deletedAt: "2026-12-18T12:00:00Z", profileID: profile.id
+                )
+                context.insert(softDeleted)
+                try context.save()
+                await store.load()
+                check(!store.rows("transactions").contains { ($0["id"] as? String) == "soft-deleted-expense" },
+                      "store rows hide soft-deleted transactions")
+                let withTombstone = try LedgerDataService.loadTables(from: context, profileID: profile.id)
+                check(tableRows(withTombstone, "transactions").contains {
+                    ($0["id"] as? String) == "soft-deleted-expense"
+                        && !((($0["deletedAt"] as? String) ?? "").isEmpty)
+                }, "loadTables keeps tombstones for export and merge")
+
+                // Legacy uncategorized receipt transactions are repaired on export.
+                let legacyReceipt = TransactionModel(
+                    id: "legacy-receipt", type: "expense", title: "Legacy receipt",
+                    note: "", amount: Decimal(string: "250")!, date: LedgerDate.date(from: "2026-12-18")!,
+                    currency: "INR", accountId: accountID, categoryId: nil,
+                    createdAt: "2026-12-18T10:00:00Z", updatedAt: "2026-12-18T10:00:00Z",
+                    source: "receipt", deletedAt: nil, profileID: profile.id
+                )
+                context.insert(legacyReceipt)
+                try context.save()
+                _ = try LedgerDataService.exportSnapshot(
+                    from: context, profileID: profile.id, passphrase: passphrase
+                )
+                let repaired = try context.fetch(FetchDescriptor<TransactionModel>(
+                    predicate: #Predicate { $0.id == "legacy-receipt" }
+                )).first
+                let repairedCategoryID = repaired?.categoryId ?? ""
+                let currentProfileID = profile.id
+                let repairedCategories = try context.fetch(FetchDescriptor<CategoryModel>(
+                    predicate: #Predicate { $0.profileID == currentProfileID }
+                ))
+                check(repairedCategories.contains {
+                    $0.id == repairedCategoryID && $0.type == "expense"
+                }, "legacy uncategorized receipt gets a matching expense category")
+
+                // A profile that intentionally has zero categories is not re-seeded.
+                let zeroID = "zero-category-profile"
+                if try context.fetch(FetchDescriptor<ProfileModel>(
+                    predicate: #Predicate { $0.id == zeroID }
+                )).isEmpty {
+                    let zero = ProfileModel(
+                        id: zeroID, fullName: "Zero", username: "zerocat",
+                        usernameKey: "zerocat", createdAt: "2026-12-20", passwordHash: ""
+                    )
+                    context.insert(zero)
+                    try LedgerModelContainer.ensureDefaultCategories(for: zeroID, in: context)
+                    try context.save()
+                }
+                try LedgerDataService.migrateLocalDataIfNeeded(in: context)
+                for category in try context.fetch(FetchDescriptor<CategoryModel>(
+                    predicate: #Predicate { $0.profileID == zeroID }
+                )) {
+                    context.delete(category)
+                }
+                try context.save()
+                try LedgerDataService.migrateLocalDataIfNeeded(in: context)
+                let zeroAfter = try context.fetch(FetchDescriptor<CategoryModel>(
+                    predicate: #Predicate { $0.profileID == zeroID }
+                ))
+                check(zeroAfter.isEmpty, "deleting all categories is not undone by migration")
+
+                // Cross-profile category and budget natural-key conflicts resolve locally.
+                var conflictExisting = try LedgerStateValidator.normalizeState(rawState())
+                conflictExisting["categories"] = [
+                    categoryRow(id: "target-food", name: "Food", type: "expense"),
+                    categoryRow(id: "target-salary", name: "Salary", type: "income"),
+                ]
+                conflictExisting["transactions"] = [
+                    try LedgerStateValidator.normalizeRecord(
+                        table: "transactions", source: transactionRow(categoryId: "target-food")
+                    ),
+                ]
+                conflictExisting["budgets"] = [[
+                    "id": "target-budget", "period": "2026-01", "categoryId": "target-food",
+                    "amount": 100, "rollover": false, "alertThresholds": [50],
+                ]]
+                var conflictIncoming = try LedgerStateValidator.normalizeState(rawState())
+                conflictIncoming["categories"] = [
+                    categoryRow(id: "source-food", name: " food ", type: "expense"),
+                    categoryRow(id: "source-salary", name: "SALARY", type: "income"),
+                ]
+                conflictIncoming["transactions"] = [
+                    try LedgerStateValidator.normalizeRecord(
+                        table: "transactions", source: transactionRow(id: "tx-source", categoryId: "source-food")
+                    ),
+                ]
+                conflictIncoming["budgets"] = [[
+                    "id": "source-budget", "period": "2026-01", "categoryId": "source-food",
+                    "amount": 200, "rollover": false, "alertThresholds": [],
+                ]]
+                let conflict = try LedgerSnapshot.merge(
+                    existing: conflictExisting, incoming: conflictIncoming,
+                    sourceProfileID: "source-profile", targetProfileID: "target-profile"
+                )
+                check(!tableRows(conflict.tables, "categories").contains {
+                    ($0["id"] as? String) == "source-food" || ($0["id"] as? String) == "source-salary"
+                }, "cross-profile duplicate categories are merged by natural key")
+                check((tableRows(conflict.tables, "transactions").first?["categoryId"] as? String) == "target-food",
+                      "cross-profile transaction category reference is remapped")
+                check((tableRows(conflict.tables, "budgets").first?["amount"] as? NSDecimalNumber)?.decimalValue
+                        == Decimal(string: "100"),
+                      "cross-profile duplicate budget keeps the local row")
+
+                // A budget with the same ID still merges by timestamp.
+                var sameBudgetExisting = try LedgerStateValidator.normalizeState(rawState())
+                sameBudgetExisting["budgets"] = [[
+                    "id": "shared-budget", "period": "2026-01", "categoryId": "cat-exp",
+                    "amount": 100, "rollover": false, "alertThresholds": [],
+                    "updatedAt": "2026-01-01T00:00:00Z",
+                ]]
+                var sameBudgetIncoming = sameBudgetExisting
+                sameBudgetIncoming["budgets"] = [[
+                    "id": "shared-budget", "period": "2026-01", "categoryId": "cat-exp",
+                    "amount": 200, "rollover": false, "alertThresholds": [],
+                    "updatedAt": "2026-02-01T00:00:00Z",
+                ]]
+                let sameBudget = try LedgerSnapshot.merge(existing: sameBudgetExisting, incoming: sameBudgetIncoming)
+                check((tableRows(sameBudget.tables, "budgets").first?["amount"] as? NSDecimalNumber)?.decimalValue
+                        == Decimal(string: "200"),
+                      "same-ID budget merges by newer timestamp")
+
+                // Untimestamped conflicts deterministically keep the local row.
+                var tieExisting = try LedgerStateValidator.normalizeState(rawState())
+                tieExisting["accounts"] = [accountRow(id: "acc1", name: "Local", openingBalance: 100)]
+                var tieIncoming = try LedgerStateValidator.normalizeState(rawState())
+                tieIncoming["accounts"] = [accountRow(id: "acc1", name: "Remote", openingBalance: 200)]
+                let tie = try LedgerSnapshot.merge(existing: tieExisting, incoming: tieIncoming)
+                check((tableRows(tie.tables, "accounts").first?["name"] as? String) == "Local"
+                        && (tableRows(tie.tables, "accounts").first?["openingBalance"] as? NSDecimalNumber)?.decimalValue
+                        == Decimal(string: "100"),
+                      "untimestamped conflict keeps local row")
+
+                // Timestamped conflicts win in both directions.
+                var timestampExisting = try LedgerStateValidator.normalizeState(rawState())
+                var oldAccount = accountRow(
+                    id: "acc1", name: "Old", openingBalance: 100,
+                    openingDate: "2026-01-01"
+                )
+                oldAccount["updatedAt"] = "2026-01-01T00:00:00Z"
+                timestampExisting["accounts"] = [oldAccount]
+                var newAccount = accountRow(
+                    id: "acc1", name: "New", openingBalance: 200,
+                    openingDate: "2026-01-01"
+                )
+                newAccount["updatedAt"] = "2026-02-01T00:00:00Z"
+                var timestampIncoming = timestampExisting
+                timestampIncoming["accounts"] = [newAccount]
+                let timestampForward = try LedgerSnapshot.merge(existing: timestampExisting, incoming: timestampIncoming)
+                let timestampReverse = try LedgerSnapshot.merge(existing: timestampIncoming, incoming: timestampExisting)
+                check((tableRows(timestampForward.tables, "accounts").first?["name"] as? String) == "New"
+                        && (tableRows(timestampReverse.tables, "accounts").first?["name"] as? String) == "New",
+                      "timestamped conflict wins in both merge directions")
+
+                // Snapshot envelope fields are fixed and tamper-evident.
+                let tamperedFields: [(String, Any)] = [
+                    ("iterations", 310_001), ("kdf", "bcrypt"), ("version", 2),
+                ]
+                for (field, value) in tamperedFields {
+                    var modified = try JSONSerialization.jsonObject(with: snapshot) as? [String: Any] ?? [:]
+                    modified[field] = value
+                    let modifiedData = try JSONSerialization.data(withJSONObject: modified)
+                    checkThrows("snapshot \(field) tamper is rejected") {
+                        _ = try LedgerSnapshot.decrypt(data: modifiedData, passphrase: passphrase)
+                    }
+                }
+                var shortSalt = try JSONSerialization.jsonObject(with: snapshot) as? [String: Any] ?? [:]
+                shortSalt["salt"] = "AA=="
+                let shortSaltData = try JSONSerialization.data(withJSONObject: shortSalt)
+                checkThrows("short snapshot salt is rejected") {
+                    _ = try LedgerSnapshot.decrypt(data: shortSaltData, passphrase: passphrase)
+                }
+
+                // Password-derived data-key wrappers round-trip and reject tampering.
+                let dataKey = LedgerCrypto.makeDataKey()
+                let wrapper = try LedgerCrypto.wrapDataKey(dataKey, password: "wrapper password",
+                                                            profileId: profile.id)
+                let unwrappedKey = try LedgerCrypto.unwrapDataKey(wrapper, password: "wrapper password")
+                check(unwrappedKey.rawBytes == dataKey.rawBytes, "data key wrapper round-trips")
+                var attackerWrapper = wrapper
+                attackerWrapper["iterations"] = "2000000"
+                checkThrows("wrapper with attacker iterations is rejected") {
+                    _ = try LedgerCrypto.unwrapDataKey(attackerWrapper, password: "wrapper password")
+                }
+                var wrongWrapperPassword = false
+                do {
+                    _ = try LedgerCrypto.unwrapDataKey(wrapper, password: "wrong wrapper password")
+                } catch {
+                    wrongWrapperPassword = true
+                }
+                check(wrongWrapperPassword, "wrong wrapper password is rejected")
+            } catch {
+                failures += 1
+                print("FAIL: reviewer regression setup threw \(error)")
+            }
+
+            // MARK: Mac ↔ iPhone integration across independent stores
+
+            do {
+                let macContainer = try LedgerModelContainer.makeInMemoryContainer()
+                let macContext = macContainer.mainContext
+                let macAuth = AuthManager()
+                macAuth.modelContext = macContext
+                let macProfile = try await macAuth.createProfile(
+                    fullName: "Mac User", username: "macuser", password: "password123"
+                )
+                let macStore = LedgerStore()
+                macStore.configure(modelContext: macContext, auth: macAuth)
+                await macStore.startup()
+
+                await macStore.upsert(.accounts, record: accountRow(
+                    id: "mac-account", name: "Mac Cash", openingBalance: "1234.56"
+                ))
+                await macStore.upsert(.accounts, record: accountRow(
+                    id: "mac-second-account", name: "Mac Savings", type: "savings", openingBalance: 0
+                ))
+                let macExpenseCategory = macStore.rows("categories").first {
+                    ($0["type"] as? String) == "expense"
+                }?["id"] as? String ?? ""
+                await macStore.upsert(.categories, record: [
+                    "id": "mac-investment-category", "name": "Investments", "type": "investment",
+                    "archived": false, "sortOrder": 99,
+                ])
+                await macStore.upsert(.categoryRules, record: [
+                    "id": "mac-rule", "pattern": "Coffee", "matchType": "contains",
+                    "categoryId": macExpenseCategory, "priority": 1, "enabled": true,
+                ])
+                await macStore.upsert(.budgets, record: [
+                    "id": "mac-budget", "period": "2026-12", "categoryId": macExpenseCategory,
+                    "amount": 500, "rollover": false, "alertThresholds": [75],
+                ])
+                await macStore.upsert(.emis, record: [
+                    "id": "mac-loan", "name": "Mac loan", "lender": "Bank", "emi": 500,
+                    "balance": 10_000, "dueDay": 5, "rate": 9.5, "original": 12_000,
+                    "tenureMonths": 24, "accountId": "mac-account",
+                ])
+                await macStore.upsert(.transactions, record: transactionRow(
+                    id: "mac-expense", title: "Coffee", amount: 8.03, accountId: "mac-account",
+                    categoryId: macExpenseCategory,
+                    extra: ["createdAt": "2026-12-18T08:00:00Z", "updatedAt": "2026-12-18T08:00:00Z"]
+                ))
+                await macStore.upsert(.transactions, record: transactionRow(
+                    id: "mac-transfer", type: "transfer", title: "Transfer", amount: 100,
+                    accountId: "mac-account", categoryId: nil,
+                    extra: ["transferToAccountId": "mac-second-account",
+                            "createdAt": "2026-12-18T08:01:00Z", "updatedAt": "2026-12-18T08:01:00Z"]
+                ))
+                await macStore.upsert(.transactions, record: transactionRow(
+                    id: "mac-fee", type: "expense", title: "Transfer fee", amount: 2,
+                    accountId: "mac-account", categoryId: macExpenseCategory,
+                    extra: ["transferId": "mac-transfer",
+                            "createdAt": "2026-12-18T08:01:30Z", "updatedAt": "2026-12-18T08:01:30Z"]
+                ))
+                await macStore.upsert(.transactions, record: transactionRow(
+                    id: "mac-investment-tx", type: "investment", title: "Investment", amount: 1000,
+                    accountId: "mac-account", categoryId: "mac-investment-category",
+                    extra: ["createdAt": "2026-12-18T08:02:00Z", "updatedAt": "2026-12-18T08:02:00Z"]
+                ))
+                await macStore.upsert(.transactions, record: transactionRow(
+                    id: "mac-emi", type: "emi", title: "Loan payment", amount: 500,
+                    accountId: "mac-account", categoryId: macExpenseCategory,
+                    extra: ["loanId": "mac-loan", "principalAmount": 400, "interestAmount": 100,
+                            "createdAt": "2026-12-18T08:03:00Z", "updatedAt": "2026-12-18T08:03:00Z"]
+                ))
+                await macStore.upsert(.investments, record: [
+                    "id": "mac-holding", "type": "investment", "title": "Index fund",
+                    "name": "Index fund", "category": "Index fund", "kind": "Index fund",
+                    "units": 1.5, "cost": 1000, "value": 1100, "amount": 1000,
+                    "date": "2026-12-18", "updated": "2026-12-18", "accountId": "mac-account",
+                    "transferId": "mac-transfer",
+                ])
+                await macStore.upsert(.recurring, record: [
+                    "id": "mac-recurring", "title": "Rent", "type": "expense",
+                    "categoryId": macExpenseCategory, "accountId": "mac-account",
+                    "amount": 100, "frequency": "monthly", "interval": 1, "dueDay": 1,
+                    "startDate": "2026-12-01", "enabled": true,
+                ])
+                check(macStore.errorMessage == nil, "Mac integration fixture saves cleanly")
+                check(macStore.rows("transactions").count == 5
+                        && macStore.rows("categories").count == 13
+                        && macStore.rows("accounts").count == 2,
+                      "Mac integration fixture contains all tables")
+
+                let integrationPassphrase = "integration passphrase"
+                let integrationSnapshot = try await LedgerDataService.exportSnapshotAsync(
+                    from: macContext, profileID: macProfile.id, passphrase: integrationPassphrase
+                )
+
+                let phoneContainer = try LedgerModelContainer.makeInMemoryContainer()
+                let phoneContext = phoneContainer.mainContext
+                let phoneAuth = AuthManager()
+                phoneAuth.modelContext = phoneContext
+                let phoneProfile = try await phoneAuth.createProfile(
+                    fullName: "iPhone User", username: "iphoneuser", password: "password123"
+                )
+                let phoneStore = LedgerStore()
+                phoneStore.configure(modelContext: phoneContext, auth: phoneAuth)
+                await phoneStore.startup()
+
+                checkThrows("cross-profile snapshot requires explicit confirmation") {
+                    _ = try LedgerDataService.importSnapshot(
+                        into: phoneContext, profileID: phoneProfile.id,
+                        data: integrationSnapshot, passphrase: integrationPassphrase
+                    )
+                }
+                _ = try await LedgerDataService.importSnapshotAsync(
+                    into: phoneContext, profileID: phoneProfile.id,
+                    data: integrationSnapshot, passphrase: integrationPassphrase,
+                    allowProfileMismatch: true
+                )
+                await phoneStore.load()
+                let phoneTables = try LedgerDataService.loadTables(
+                    from: phoneContext, profileID: phoneProfile.id
+                )
+                check(tableRows(phoneTables, "accounts").count == 2
+                        && tableRows(phoneTables, "categories").count == 13
+                        && tableRows(phoneTables, "transactions").count == 5
+                        && tableRows(phoneTables, "budgets").count == 1
+                        && tableRows(phoneTables, "categoryRules").count == 1
+                        && tableRows(phoneTables, "emis").count == 1
+                        && tableRows(phoneTables, "investments").count == 1
+                        && tableRows(phoneTables, "recurring").count == 1,
+                      "iPhone store imports every Mac table")
+                let phoneExpense = tableRows(phoneTables, "transactions").first {
+                    ($0["id"] as? String) == "mac-expense"
+                }
+                check((phoneExpense?["amount"] as? NSDecimalNumber)?.decimalValue == Decimal(string: "8.03")
+                        && (tableRows(phoneTables, "accounts").first {
+                            ($0["id"] as? String) == "mac-account"
+                        }?["openingBalance"] as? NSDecimalNumber)?.decimalValue == Decimal(string: "1234.56"),
+                      "iPhone snapshot preserves exact decimal money")
+
+                // Edit on the iPhone, export, and import back to the Mac. The
+                // row-level updatedAt must carry the edit across devices.
+                var phoneAccount = phoneStore.rows("accounts").first {
+                    ($0["id"] as? String) == "mac-account"
+                } ?? [:]
+                phoneAccount["name"] = "Edited on iPhone"
+                await phoneStore.upsert(.accounts, record: phoneAccount)
+                check(phoneStore.errorMessage == nil, "iPhone account edit saves")
+                let phoneSnapshot = try await LedgerDataService.exportSnapshotAsync(
+                    from: phoneContext, profileID: phoneProfile.id, passphrase: integrationPassphrase
+                )
+                _ = try await LedgerDataService.importSnapshotAsync(
+                    into: macContext, profileID: macProfile.id,
+                    data: phoneSnapshot, passphrase: integrationPassphrase,
+                    allowProfileMismatch: true
+                )
+                let macAfterPhoneEdit = try LedgerDataService.loadTables(
+                    from: macContext, profileID: macProfile.id
+                )
+                check((tableRows(macAfterPhoneEdit, "accounts").first {
+                    ($0["id"] as? String) == "mac-account"
+                }?["name"] as? String) == "Edited on iPhone",
+                      "Mac receives newer iPhone edit")
+
+                // Soft-delete on the iPhone and verify the tombstone reaches the Mac.
+                let phoneEMIs = try phoneContext.fetch(FetchDescriptor<TransactionModel>(
+                    predicate: #Predicate { $0.id == "mac-emi" }
+                ))
+                let tombstoneTime = "2026-12-18T09:00:00Z"
+                for transaction in phoneEMIs {
+                    transaction.deletedAt = tombstoneTime
+                    transaction.updatedAt = tombstoneTime
+                    transaction.syncUpdatedAt = Date()
+                }
+                try phoneContext.save()
+                let tombstoneSnapshot = try await LedgerDataService.exportSnapshotAsync(
+                    from: phoneContext, profileID: phoneProfile.id, passphrase: integrationPassphrase
+                )
+                _ = try await LedgerDataService.importSnapshotAsync(
+                    into: macContext, profileID: macProfile.id,
+                    data: tombstoneSnapshot, passphrase: integrationPassphrase,
+                    allowProfileMismatch: true
+                )
+                let macAfterTombstone = try LedgerDataService.loadTables(
+                    from: macContext, profileID: macProfile.id
+                )
+                check(tableRows(macAfterTombstone, "transactions").contains {
+                    ($0["id"] as? String) == "mac-emi"
+                        && ((($0["deletedAt"] as? String) ?? "").isEmpty == false)
+                }, "iPhone soft-delete tombstone reaches Mac")
+            } catch {
+                failures += 1
+                print("FAIL: Mac-iPhone integration test threw \(error)")
+            }
 
             // MARK: Password change
 
@@ -474,6 +930,31 @@ struct StorageSnapshotTests {
         } catch {
             failures += 1
             print("FAIL: store test threw \(error)")
+        }
+
+        // MARK: Persistent login lockout
+
+        do {
+            let container = try LedgerModelContainer.makeInMemoryContainer()
+            let auth = AuthManager()
+            auth.modelContext = container.mainContext
+            _ = try await auth.createProfile(fullName: "Lock User", username: "lockuser",
+                                             password: "password123")
+            for _ in 0..<5 {
+                do {
+                    _ = try await auth.signIn(username: "lockuser", password: "wrong-password")
+                } catch {
+                    // Expected: wrong password.
+                }
+            }
+            let relaunched = AuthManager()
+            relaunched.modelContext = container.mainContext
+            check(relaunched.isLocked(usernameKey: "lockuser"),
+                  "login lockout survives an app relaunch")
+            UserDefaults.standard.removeObject(forKey: AuthManager.loginLockoutDefaultsKey)
+        } catch {
+            failures += 1
+            print("FAIL: login lockout test threw \(error)")
         }
 
         print(failures == 0 ? "ALL STORAGE/SNAPSHOT TESTS PASSED" : "\(failures) FAILURE(S)")

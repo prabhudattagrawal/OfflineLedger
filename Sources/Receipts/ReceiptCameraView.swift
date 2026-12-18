@@ -539,7 +539,7 @@ struct ReceiptResultView: View {
             return
         }
 
-        let now = ISO8601DateFormatter().string(from: Date())
+        let now = LedgerDate.timestampString(from: Date())
         let trimmedMerchant = merchant.trimmingCharacters(in: .whitespacesAndNewlines)
         let transaction = TransactionModel(
             id: UUID().uuidString.lowercased(),

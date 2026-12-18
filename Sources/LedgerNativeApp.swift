@@ -4,7 +4,7 @@ import SwiftData
 #if os(macOS)
 @main
 struct LedgerNativeApp: App {
-    @StateObject private var store = LedgerStore()
+    @StateObject private var store: LedgerStore
     @StateObject private var auth: AuthManager
     @State private var container: ModelContainer?
     @Environment(\.scenePhase) private var scenePhase
@@ -14,9 +14,11 @@ struct LedgerNativeApp: App {
         let container = try? LedgerModelContainer.makeModelContainer()
         let auth = AuthManager()
         auth.modelContext = container?.mainContext
+        let store = LedgerStore()
+        store.configure(modelContext: container?.mainContext, auth: auth)
+        _store = StateObject(wrappedValue: store)
         _auth = StateObject(wrappedValue: auth)
         _container = State(initialValue: container)
-        store.configure(modelContext: container?.mainContext, auth: auth)
     }
 
     var body: some Scene {
@@ -31,6 +33,14 @@ struct LedgerNativeApp: App {
                         container = newContainer
                         auth.modelContext = newContainer?.mainContext
                         store.configure(modelContext: newContainer?.mainContext, auth: auth)
+                        if let newContainer {
+                            do {
+                                try LedgerDataService.migrateLocalDataIfNeeded(in: newContainer.mainContext)
+                            } catch {
+                                store.errorMessage = "Could not update local ledger data: \(error.localizedDescription)"
+                            }
+                        }
+                        Task { await store.startup() }
                     }
                 }
             }

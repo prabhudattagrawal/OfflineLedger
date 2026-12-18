@@ -60,6 +60,10 @@ enum LedgerCrypto {
 
     /// Derive a key encryption key from a profile password using PBKDF2-SHA256 (CommonCrypto).
     static func deriveKEK(password: String, salt: Data, iterations: Int = wrapIterations) throws -> SymmetricKey {
+        guard iterations > 0, iterations <= 1_000_000,
+              salt.count >= 8, salt.count <= 64 else {
+            throw LedgerCryptoError.invalidWrapper
+        }
         var derivedKey = [UInt8](repeating: 0, count: 32)
         let result = derivedKey.withUnsafeMutableBufferPointer { buffer in
             password.withCString { passwordPtr in
@@ -109,17 +113,21 @@ enum LedgerCrypto {
 
     /// Unwrap a data key from a JSON wrapper payload using the profile password.
     static func unwrapDataKey(_ wrapper: [String: String], password: String) throws -> SymmetricKey {
-        guard let profileId = wrapper["profileId"],
+        guard wrapper["version"] == "1",
+              let profileId = wrapper["profileId"],
               let iterationsStr = wrapper["iterations"],
               let iterations = Int(iterationsStr),
+              iterations == wrapIterations,
               let saltB64 = wrapper["salt"],
               let salt = Data(base64Encoded: saltB64),
+              salt.count == 16,
               let nonceB64 = wrapper["nonce"],
               let nonceData = Data(base64Encoded: nonceB64),
+              nonceData.count == nonceSize,
               let nonce = try? AES.GCM.Nonce(data: nonceData),
               let ctB64 = wrapper["ciphertext"],
               let ciphertextWithTag = Data(base64Encoded: ctB64),
-              ciphertextWithTag.count >= gcmTagSize else {
+              ciphertextWithTag.count == 32 + gcmTagSize else {
             throw LedgerCryptoError.invalidWrapper
         }
         let kek = try deriveKEK(password: password, salt: salt, iterations: iterations)
@@ -163,6 +171,9 @@ enum LedgerKeychain {
     /// Store the data key in the Keychain.
     static func save(_ key: SymmetricKey) throws {
         let data = key.rawBytes
+        guard data.count == 32 else {
+            throw LedgerCryptoError.keyMissing
+        }
         let query: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: service,
@@ -203,7 +214,7 @@ enum LedgerKeychain {
         if status == errSecItemNotFound {
             return nil
         }
-        guard status == errSecSuccess, let data = item as? Data else {
+        guard status == errSecSuccess, let data = item as? Data, data.count == 32 else {
             throw LedgerCryptoError.keyMissing
         }
         return SymmetricKey(data: data)

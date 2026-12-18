@@ -26,10 +26,17 @@ final class LedgerStore: ObservableObject {
     @Published private(set) var isBusy = false
     @Published private(set) var status = "Sign in to Ledger"
     @Published var errorMessage: String?
+    @Published var profileMismatchPrompt: String?
 
     var modelContext: ModelContext?
     var auth: AuthManager?
     private var profileID: String?
+    private struct PendingSnapshotImport {
+        let data: Data
+        let filename: String
+        let passphrase: String
+    }
+    private var pendingMismatchImport: PendingSnapshotImport?
 
     var signedIn: Bool {
         if let auth {
@@ -48,7 +55,13 @@ final class LedgerStore: ObservableObject {
             status = "Sign in to Ledger"
             return
         }
-        try? LedgerDataService.migrateLocalDataIfNeeded(in: context)
+        do {
+            try LedgerDataService.migrateLocalDataIfNeeded(in: context)
+        } catch {
+            status = "Could not prepare local ledger data"
+            errorMessage = "Could not update local ledger data: \(error.localizedDescription)"
+            return
+        }
         if let id = auth?.currentProfileID, auth?.isSignedIn == true {
             do {
                 try refreshState(profileID: id)
@@ -148,11 +161,19 @@ final class LedgerStore: ObservableObject {
     // MARK: - Dictionary facade
 
     func rows(_ table: String) -> [[String: Any]] {
-        tables[table] ?? []
+        let all = tables[table] ?? []
+        guard table == LedgerTable.transactions.rawValue else { return all }
+        return all.filter { !isSoftDeleted($0) }
     }
 
     func rowsForEditor(_ table: String) -> [[String: Any]] {
         rows(table)
+    }
+
+    private func isSoftDeleted(_ row: [String: Any]) -> Bool {
+        guard let value = row["deletedAt"], !(value is NSNull) else { return false }
+        if let text = value as? String { return !text.isEmpty }
+        return false
     }
 
     func add(_ table: LedgerTable, record: [String: Any]) async {
@@ -268,13 +289,18 @@ final class LedgerStore: ObservableObject {
         if (state["investments"] ?? []).contains(where: { ($0["transferId"] as? String) == id }) {
             throw LedgerError.message("This transfer funds an investment. Update the investment before deleting it.")
         }
-        if transactions.contains(where: { ($0["relatedTransactionId"] as? String) == id }) {
+        let relatedRefunds = transactions.filter {
+            ($0["relatedTransactionId"] as? String) == id
+        }
+        if relatedRefunds.contains(where: { !isSoftDeleted($0) }) {
             throw LedgerError.message("Delete linked refunds first, then delete this entry.")
         }
         let fees = transactions.filter {
             ($0["type"] as? String) == "expense" && ($0["transferId"] as? String) == id
         }
-        var plan = DeletionPlan(removedIDs: Set([id] + fees.compactMap { $0["id"] as? String }))
+        let removed = [id] + fees.compactMap { $0["id"] as? String }
+            + relatedRefunds.compactMap { $0["id"] as? String }
+        var plan = DeletionPlan(removedIDs: Set(removed))
         if (item["type"] as? String) == "emi",
            let loanID = item["loanId"] as? String,
            let principal = LedgerStateValidator.decimalFromAny(item["principalAmount"]),
@@ -302,10 +328,12 @@ final class LedgerStore: ObservableObject {
         status = "Preparing encrypted snapshot…"
         defer { isBusy = false }
         do {
-            guard let context = modelContext, let id = activeProfileID else {
+            guard let context = modelContext,
+                  let auth, auth.enforceSessionValidity(),
+                  let id = auth.currentProfileID else {
                 throw LedgerError.message("Sign in to Ledger again.")
             }
-            let data = try LedgerDataService.exportSnapshot(
+            let data = try await LedgerDataService.exportSnapshotAsync(
                 from: context, profileID: id, passphrase: passphrase
             )
             #if os(macOS)
@@ -317,12 +345,12 @@ final class LedgerStore: ObservableObject {
                 return false
             }
             try data.write(to: url, options: .atomic)
+            status = "Encrypted snapshot saved"
+            return true
             #else
             _ = data
             throw LedgerError.message("Use the iOS Settings export button.")
             #endif
-            status = "Encrypted snapshot saved"
-            return true
         } catch {
             status = "Action failed"
             errorMessage = error.localizedDescription
@@ -354,7 +382,8 @@ final class LedgerStore: ObservableObject {
     #endif
 
     @discardableResult
-    func importSnapshot(data: Data, filename: String, passphrase: String) async -> Bool {
+    func importSnapshot(data: Data, filename: String, passphrase: String,
+                        allowProfileMismatch: Bool = false) async -> Bool {
         guard !isBusy else {
             errorMessage = "Ledger is already finishing another request. Wait briefly and try again."
             return false
@@ -364,11 +393,14 @@ final class LedgerStore: ObservableObject {
         status = "Importing encrypted snapshot…"
         defer { isBusy = false }
         do {
-            guard let context = modelContext, let id = activeProfileID else {
+            guard let context = modelContext,
+                  let auth, auth.enforceSessionValidity(),
+                  let id = auth.currentProfileID else {
                 throw LedgerError.message("Sign in to Ledger again.")
             }
-            let counts = try LedgerDataService.importSnapshot(
-                into: context, profileID: id, data: data, passphrase: passphrase
+            let counts = try await LedgerDataService.importSnapshotAsync(
+                into: context, profileID: id, data: data, passphrase: passphrase,
+                allowProfileMismatch: allowProfileMismatch
             )
             try refreshState(profileID: id)
             let summary = counts.keys.sorted().compactMap { key -> String? in
@@ -379,11 +411,34 @@ final class LedgerStore: ObservableObject {
                 ? "Snapshot merged; no new changes"
                 : "Imported \(summary)"
             return true
+        } catch LedgerSnapshotError.profileMismatch {
+            pendingMismatchImport = PendingSnapshotImport(
+                data: data, filename: filename, passphrase: passphrase
+            )
+            profileMismatchPrompt = "This snapshot was exported from a different profile. Import it into the signed-in profile anyway? Matching records merge by newest timestamp; categories match by type and name."
+            status = "Import needs confirmation"
+            return false
         } catch {
             status = "Action failed"
             errorMessage = error.localizedDescription
             return false
         }
+    }
+
+    func confirmProfileMismatchImport() async {
+        guard let pending = pendingMismatchImport else { return }
+        pendingMismatchImport = nil
+        profileMismatchPrompt = nil
+        _ = await importSnapshot(
+            data: pending.data, filename: pending.filename,
+            passphrase: pending.passphrase, allowProfileMismatch: true
+        )
+    }
+
+    func cancelProfileMismatchImport() {
+        pendingMismatchImport = nil
+        profileMismatchPrompt = nil
+        if status == "Import needs confirmation" { status = "Import cancelled" }
     }
 
     // MARK: - Core mutation
@@ -405,8 +460,9 @@ final class LedgerStore: ObservableObject {
             let previous = state
             try transform(&state)
             let normalized = try LedgerStateValidator.normalizeState(state)
+            let stamped = stampChanges(normalized, previous: previous)
             try LedgerDataService.persist(
-                tables: normalized, previous: previous, into: context, profileID: id
+                tables: stamped, previous: previous, into: context, profileID: id
             )
             try refreshState(profileID: id)
             status = "Saved on this Mac"
@@ -434,7 +490,46 @@ final class LedgerStore: ObservableObject {
     }
 
     private var activeProfileID: String? {
-        auth?.currentProfileID ?? profileID
+        guard let auth, auth.isSignedIn else { return nil }
+        return auth.currentProfileID
+    }
+
+    /// Stamps merge metadata only on rows that were added or whose content changed.
+    private func stampChanges(_ tables: [String: [[String: Any]]],
+                              previous: [String: [[String: Any]]]) -> [String: [[String: Any]]] {
+        let now = LedgerDate.timestampString(from: .now)
+        var result = tables
+        for table in LedgerSchema.tables {
+            var previousByID: [String: [String: Any]] = [:]
+            for row in previous[table] ?? [] {
+                if let id = row["id"] as? String { previousByID[id] = row }
+            }
+            var rows = result[table] ?? []
+            for index in rows.indices {
+                let id = rows[index]["id"] as? String ?? ""
+                if let old = previousByID[id], sameContent(old, rows[index]) {
+                    if let oldUpdatedAt = old["updatedAt"] {
+                        rows[index]["updatedAt"] = oldUpdatedAt
+                    }
+                } else {
+                    rows[index]["updatedAt"] = now
+                }
+            }
+            result[table] = rows
+        }
+        return result
+    }
+
+    private func sameContent(_ lhs: [String: Any], _ rhs: [String: Any]) -> Bool {
+        var left = lhs
+        var right = rhs
+        left.removeValue(forKey: "updatedAt")
+        right.removeValue(forKey: "updatedAt")
+        guard let leftData = try? JSONSerialization.data(withJSONObject: left, options: [.sortedKeys]),
+              let rightData = try? JSONSerialization.data(withJSONObject: right, options: [.sortedKeys]) else {
+            return false
+        }
+        return leftData == rightData
     }
 
     private func refreshState(profileID id: String) throws {
@@ -456,7 +551,7 @@ final class LedgerStore: ObservableObject {
             "hasPassword": !profileModel.passwordHash.isEmpty,
         ]
         tables = try LedgerDataService.loadTables(from: context, profileID: profileModel.id)
-        revision = ISO8601DateFormatter().string(from: .now)
+        revision = LedgerDate.timestampString(from: .now)
     }
 
     private func stringID(_ row: [String: Any]) -> String {

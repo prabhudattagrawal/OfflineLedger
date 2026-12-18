@@ -11,6 +11,7 @@ enum LedgerSnapshotError: LocalizedError, Equatable {
     case wrongPassphraseOrCorrupted
     case unsupportedVersion
     case invalidPayload(String)
+    case profileMismatch
 
     var errorDescription: String? {
         switch self {
@@ -26,6 +27,8 @@ enum LedgerSnapshotError: LocalizedError, Equatable {
             return "This snapshot was created by a newer version of OfflineLedger."
         case .invalidPayload(let message):
             return message
+        case .profileMismatch:
+            return "This snapshot was exported from a different profile."
         }
     }
 }
@@ -43,6 +46,11 @@ enum LedgerSnapshot {
     static let fileExtension = "ledgerbackup"
     static let minimumPassphraseLength = 8
 
+    struct Payload: @unchecked Sendable {
+        let tables: [String: [[String: Any]]]
+        let profileID: String?
+    }
+
     struct MergeResult {
         let tables: [String: [[String: Any]]]
         let counts: [String: Int]
@@ -57,6 +65,10 @@ enum LedgerSnapshot {
         let ciphertext: String
     }
 
+    private struct SendableTables: @unchecked Sendable {
+        let tables: [String: [[String: Any]]]
+    }
+
     // MARK: - Encrypt / decrypt
 
     static func encrypt(tables: [String: [[String: Any]]], profileID: String,
@@ -69,8 +81,8 @@ enum LedgerSnapshot {
         var payload: [String: Any] = [
             "format": payloadFormat,
             "version": payloadVersion,
-            "exportedAt": ISO8601DateFormatter().string(from: exportedAt),
-            "tables": normalized,
+            "exportedAt": LedgerDate.timestampString(from: exportedAt),
+            "tables": encodeMoneyAsStrings(normalized),
         ]
         if !profileID.isEmpty {
             payload["profileID"] = profileID
@@ -94,7 +106,21 @@ enum LedgerSnapshot {
         return try encoder.encode(envelope)
     }
 
+    /// Runs the passphrase KDF off the main actor for UI callers.
+    static func encryptAsync(tables: [String: [[String: Any]]], profileID: String,
+                             passphrase: String, exportedAt: Date = .now) async throws -> Data {
+        let box = SendableTables(tables: tables)
+        return try await Task.detached(priority: .userInitiated) {
+            try encrypt(tables: box.tables, profileID: profileID,
+                        passphrase: passphrase, exportedAt: exportedAt)
+        }.value
+    }
+
     static func decrypt(data: Data, passphrase: String) throws -> [String: [[String: Any]]] {
+        try decryptPayload(data: data, passphrase: passphrase).tables
+    }
+
+    static func decryptPayload(data: Data, passphrase: String) throws -> Payload {
         guard !passphrase.isEmpty else { throw LedgerSnapshotError.passphraseRequired }
         let envelope: Envelope
         do {
@@ -103,18 +129,20 @@ enum LedgerSnapshot {
             throw LedgerSnapshotError.invalidFile
         }
         guard envelope.format == envelopeFormat,
-              envelope.kdf == kdfName,
-              envelope.version == 1 else {
+              envelope.version == 1,
+              envelope.kdf == kdfName else {
             if envelope.format == envelopeFormat && envelope.version > 1 {
                 throw LedgerSnapshotError.unsupportedVersion
             }
             throw LedgerSnapshotError.invalidFile
         }
-        guard (10_000...2_000_000).contains(envelope.iterations),
+        // Version 1 always uses the fixed work factor. Rejecting attacker-chosen
+        // iteration counts also prevents CPU-exhaustion payloads.
+        guard envelope.iterations == iterations,
               let salt = Data(base64Encoded: envelope.salt),
               salt.count == saltSize,
               let sealed = Data(base64Encoded: envelope.ciphertext),
-              !sealed.isEmpty else {
+              sealed.count > LedgerCrypto.gcmTagSize else {
             throw LedgerSnapshotError.invalidFile
         }
 
@@ -145,6 +173,7 @@ enum LedgerSnapshot {
             throw LedgerSnapshotError.invalidPayload("The snapshot format is not supported.")
         }
         guard let version = dictionary["version"] as? NSNumber,
+              !LedgerValue.isBoolean(version),
               version.intValue == payloadVersion else {
             let value = (dictionary["version"] as? NSNumber)?.intValue ?? -1
             if value > payloadVersion { throw LedgerSnapshotError.unsupportedVersion }
@@ -152,6 +181,15 @@ enum LedgerSnapshot {
         }
         guard let rawTables = dictionary["tables"] as? [String: Any] else {
             throw LedgerSnapshotError.invalidPayload("The snapshot does not contain ledger tables.")
+        }
+        var profileID: String?
+        if let rawProfileID = dictionary["profileID"] {
+            guard let value = rawProfileID as? String,
+                  !value.isEmpty,
+                  LedgerStateValidator.isValidID(value) else {
+                throw LedgerSnapshotError.invalidPayload("The snapshot profile identifier is invalid.")
+            }
+            profileID = value
         }
         var tables: [String: [[String: Any]]] = [:]
         for (name, value) in rawTables {
@@ -161,18 +199,155 @@ enum LedgerSnapshot {
             tables[name] = rows
         }
         do {
-            return try LedgerStateValidator.normalizeState(tables)
+            let normalized = try LedgerStateValidator.normalizeState(tables)
+            return Payload(tables: normalized, profileID: profileID)
         } catch let error as LedgerStateError {
             throw LedgerSnapshotError.invalidPayload(error.localizedDescription)
         }
     }
 
+    /// Runs the passphrase KDF off the main actor for UI callers.
+    static func decryptPayloadAsync(data: Data, passphrase: String) async throws -> Payload {
+        try await Task.detached(priority: .userInitiated) {
+            try decryptPayload(data: data, passphrase: passphrase)
+        }.value
+    }
+
     // MARK: - Deterministic merge
 
     static func merge(existing: [String: [[String: Any]]],
-                      incoming: [String: [[String: Any]]]) throws -> MergeResult {
+                      incoming: [String: [[String: Any]]],
+                      sourceProfileID: String? = nil,
+                      targetProfileID: String? = nil) throws -> MergeResult {
         let normalizedExisting = try LedgerStateValidator.normalizeState(existing)
-        let normalizedIncoming = try LedgerStateValidator.normalizeState(incoming)
+        var normalizedIncoming = try LedgerStateValidator.normalizeState(incoming)
+
+        let sourceProfile = sourceProfileID?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let targetProfile = targetProfileID?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let sameProfile = !sourceProfile.isEmpty && sourceProfile == targetProfile
+
+        // Reconcile categories by natural key (type + case-insensitive name).
+        // Matching categories share the existing ID; colliding IDs from a
+        // different profile are remapped so default categories never overwrite
+        // the target profile's categories.
+        let existingCategories = normalizedExisting["categories"] ?? []
+        var existingCategoryByID: [String: [String: Any]] = [:]
+        var categoryKeyToID: [String: String] = [:]
+        var categoryNameByID: [String: String] = [:]
+        for row in existingCategories {
+            guard let id = row["id"] as? String else { continue }
+            existingCategoryByID[id] = row
+            if let name = row["name"] as? String { categoryNameByID[id] = name }
+            if let key = categoryKey(row) { categoryKeyToID[key] = id }
+        }
+        var usedCategoryIDs = Set(existingCategoryByID.keys)
+        var incomingCategories: [[String: Any]] = []
+        var categoryIDMap: [String: String] = [:]
+        let sortedIncomingCategories = (normalizedIncoming["categories"] ?? []).sorted {
+            (($0["id"] as? String) ?? "") < (($1["id"] as? String) ?? "")
+        }
+        for row in sortedIncomingCategories {
+            guard let oldID = row["id"] as? String else { continue }
+            let key = categoryKey(row)
+            if let key, let existingID = categoryKeyToID[key] {
+                if existingID == oldID {
+                    incomingCategories.append(row)
+                    categoryIDMap[oldID] = oldID
+                    if let name = row["name"] as? String { categoryNameByID[oldID] = name }
+                } else {
+                    categoryIDMap[oldID] = existingID
+                }
+                continue
+            }
+            if usedCategoryIDs.contains(oldID) {
+                if sameProfile {
+                    incomingCategories.append(row)
+                    categoryIDMap[oldID] = oldID
+                    if let name = row["name"] as? String { categoryNameByID[oldID] = name }
+                } else {
+                    let freshID = makeFreshID(excluding: usedCategoryIDs)
+                    var remapped = row
+                    remapped["id"] = freshID
+                    usedCategoryIDs.insert(freshID)
+                    incomingCategories.append(remapped)
+                    categoryIDMap[oldID] = freshID
+                    if let key, let name = remapped["name"] as? String {
+                        categoryKeyToID[key] = freshID
+                        categoryNameByID[freshID] = name
+                    }
+                }
+            } else {
+                usedCategoryIDs.insert(oldID)
+                incomingCategories.append(row)
+                categoryIDMap[oldID] = oldID
+                if let key { categoryKeyToID[key] = oldID }
+                if let name = row["name"] as? String { categoryNameByID[oldID] = name }
+            }
+        }
+        normalizedIncoming["categories"] = incomingCategories
+
+        // Rewrite incoming category references after merge/remap.
+        if var transactions = normalizedIncoming["transactions"] {
+            for index in transactions.indices {
+                guard let oldID = transactions[index]["categoryId"] as? String,
+                      let newID = categoryIDMap[oldID] else { continue }
+                transactions[index]["categoryId"] = newID
+                if let name = categoryNameByID[newID] {
+                    transactions[index]["category"] = name
+                }
+            }
+            normalizedIncoming["transactions"] = transactions
+        }
+        if var rules = normalizedIncoming["categoryRules"] {
+            for index in rules.indices {
+                if let oldID = rules[index]["categoryId"] as? String,
+                   let newID = categoryIDMap[oldID] {
+                    rules[index]["categoryId"] = newID
+                }
+            }
+            normalizedIncoming["categoryRules"] = rules
+        }
+        if var budgets = normalizedIncoming["budgets"] {
+            for index in budgets.indices {
+                if let oldID = budgets[index]["categoryId"] as? String,
+                   let newID = categoryIDMap[oldID] {
+                    budgets[index]["categoryId"] = newID
+                }
+            }
+            normalizedIncoming["budgets"] = budgets
+        }
+        if var recurring = normalizedIncoming["recurring"] {
+            for index in recurring.indices {
+                if let oldID = recurring[index]["categoryId"] as? String,
+                   let newID = categoryIDMap[oldID] {
+                    recurring[index]["categoryId"] = newID
+                }
+            }
+            normalizedIncoming["recurring"] = recurring
+        }
+
+        // Budgets are unique by (period, category). Keep the local row on a
+        // natural-key conflict from another row, but let the same ID merge by
+        // timestamp instead of aborting the whole import.
+        var existingBudgetIDByKey: [String: String] = [:]
+        for row in normalizedExisting["budgets"] ?? [] {
+            if let id = row["id"] as? String {
+                existingBudgetIDByKey[budgetKey(row)] = id
+            }
+        }
+        var filteredIncomingBudgets: [[String: Any]] = []
+        for row in normalizedIncoming["budgets"] ?? [] {
+            let key = budgetKey(row)
+            let id = row["id"] as? String ?? ""
+            if let existingID = existingBudgetIDByKey[key] {
+                if existingID == id { filteredIncomingBudgets.append(row) }
+            } else {
+                existingBudgetIDByKey[key] = id
+                filteredIncomingBudgets.append(row)
+            }
+        }
+        normalizedIncoming["budgets"] = filteredIncomingBudgets
+
         var merged: [String: [[String: Any]]] = [:]
         var counts: [String: Int] = [:]
 
@@ -202,38 +377,72 @@ enum LedgerSnapshot {
     }
 
     private static func incomingWins(incoming: [String: Any], existing: [String: Any]) -> Bool {
-        for key in ["updatedAt", "updated"] {
-            let left = timestamp(existing[key])
-            let right = timestamp(incoming[key])
-            if let left, let right, left != right {
-                return right > left
-            }
+        let existingTime = rowTimestamp(existing)
+        let incomingTime = rowTimestamp(incoming)
+        if let existingTime, let incomingTime {
+            return incomingTime > existingTime
         }
-        guard let leftData = try? JSONSerialization.data(withJSONObject: existing, options: [.sortedKeys]),
-              let rightData = try? JSONSerialization.data(withJSONObject: incoming, options: [.sortedKeys]),
-              let left = String(data: leftData, encoding: .utf8),
-              let right = String(data: rightData, encoding: .utf8) else {
-            return false
-        }
-        // Deterministic tie-break independent of merge order.
-        return right > left
+        if existingTime != nil { return false }
+        if incomingTime != nil { return true }
+        // Rows without a timestamp keep the local value on conflict. This
+        // avoids reverting local edits based on arbitrary JSON ordering.
+        return false
     }
 
-    private static func timestamp(_ value: Any?) -> Date? {
-        guard let text = value as? String, !text.isEmpty else { return nil }
-        let withFraction = ISO8601DateFormatter()
-        withFraction.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-        if let date = withFraction.date(from: text) { return date }
-        let plain = ISO8601DateFormatter()
-        plain.formatOptions = [.withInternetDateTime]
-        if let date = plain.date(from: text) { return date }
-        return LedgerDate.date(from: text)
+    private static func rowTimestamp(_ row: [String: Any]) -> Date? {
+        if let value = row["updatedAt"] as? String, let date = LedgerDate.timestamp(from: value) {
+            return date
+        }
+        if let value = row["updated"] as? String, let date = LedgerDate.timestamp(from: value) {
+            return date
+        }
+        return nil
+    }
+
+    private static func categoryKey(_ row: [String: Any]) -> String? {
+        guard let type = row["type"] as? String,
+              let name = row["name"] as? String else { return nil }
+        return type + "\u{0}" + name.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+    }
+
+    private static func budgetKey(_ row: [String: Any]) -> String {
+        let period = row["period"] as? String ?? ""
+        let categoryID = row["categoryId"] as? String ?? ""
+        return period + "\u{0}" + categoryID
+    }
+
+    private static func makeFreshID(excluding used: Set<String>) -> String {
+        var id = UUID().uuidString.lowercased()
+        while used.contains(id) {
+            id = UUID().uuidString.lowercased()
+        }
+        return id
     }
 
     // MARK: - Helpers
 
     static func suggestedFilename(date: Date = .now) -> String {
         "OfflineLedger-\(LedgerDate.string(from: date)).\(fileExtension)"
+    }
+
+    /// JSON numbers lose decimal exactness (8.03 becomes 8.029999999999999).
+    /// Encode money fields as strings so backups restore exactly.
+    private static func encodeMoneyAsStrings(_ tables: [String: [[String: Any]]]) -> [String: [[String: Any]]] {
+        var output = tables
+        for table in LedgerSchema.tables {
+            guard var rows = output[table], let fields = LedgerSchema.fields[table] else { continue }
+            let moneyFields = fields.filter { $0.kind == .money }.map(\.name)
+            guard !moneyFields.isEmpty else { continue }
+            for index in rows.indices {
+                for field in moneyFields {
+                    guard let raw = rows[index][field], !(raw is NSNull),
+                          let decimal = LedgerStateValidator.decimalFromAny(raw) else { continue }
+                    rows[index][field] = NSDecimalNumber(decimal: decimal).stringValue
+                }
+            }
+            output[table] = rows
+        }
+        return output
     }
 
     private static func randomBytes(count: Int) throws -> Data {

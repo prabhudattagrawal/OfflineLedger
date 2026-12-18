@@ -40,6 +40,9 @@ struct iOSSettingsView: View {
     @State private var backupBusy = false
     @State private var backupMessage: String?
     @State private var backupError: String?
+    @State private var pendingMismatchURL: URL?
+    @State private var pendingMismatchPassphrase = ""
+    @State private var showMismatchAlert = false
 
     private var profile: ProfileModel? {
         guard let id = auth.currentProfileID else { return nil }
@@ -150,6 +153,25 @@ struct iOSSettingsView: View {
                     backupError = "Could not open the snapshot: \(error.localizedDescription)"
                 }
             }
+            .alert("Different Profile Snapshot", isPresented: $showMismatchAlert) {
+                Button("Import Anyway") {
+                    let url = pendingMismatchURL
+                    let passphrase = pendingMismatchPassphrase
+                    pendingMismatchURL = nil
+                    pendingMismatchPassphrase = ""
+                    if let url {
+                        importSnapshot(from: url, passphrase: passphrase, allowProfileMismatch: true)
+                    }
+                }
+                Button("Cancel", role: .cancel) {
+                    pendingMismatchURL = nil
+                    pendingMismatchPassphrase = ""
+                    backupMessage = nil
+                    backupError = "Import cancelled."
+                }
+            } message: {
+                Text("This snapshot was exported from a different profile. Import it into the signed-in profile anyway? Matching records merge by newest timestamp; categories match by type and name.")
+            }
         }
     }
 
@@ -170,14 +192,20 @@ struct iOSSettingsView: View {
     }
 
     private func exportSnapshot() {
-        guard !backupBusy, validatePassphrase(),
-              let profileID = auth.currentProfileID else { return }
+        guard !backupBusy, validatePassphrase() else { return }
+        guard auth.enforceSessionValidity(),
+              let profileID = auth.currentProfileID,
+              profile?.id == profileID else {
+            backupMessage = nil
+            backupError = "Sign in again to export a snapshot."
+            return
+        }
         let passphrase = snapshotPassphrase
         backupBusy = true
         Task { @MainActor in
             defer { backupBusy = false }
             do {
-                let data = try LedgerDataService.exportSnapshot(
+                let data = try await LedgerDataService.exportSnapshotAsync(
                     from: modelContext, profileID: profileID, passphrase: passphrase
                 )
                 exportDocument = LedgerSnapshotDocument(data: data)
@@ -194,12 +222,16 @@ struct iOSSettingsView: View {
         showImporter = true
     }
 
-    private func importSnapshot(from url: URL) {
-        guard let profileID = auth.currentProfileID else {
+    private func importSnapshot(from url: URL, passphrase: String? = nil,
+                                allowProfileMismatch: Bool = false) {
+        guard auth.enforceSessionValidity(),
+              let profileID = auth.currentProfileID,
+              profile?.id == profileID else {
+            backupMessage = nil
             backupError = "Sign in again to import a snapshot."
             return
         }
-        let passphrase = snapshotPassphrase
+        let passphrase = passphrase ?? snapshotPassphrase
         backupBusy = true
         backupError = nil
         backupMessage = nil
@@ -209,9 +241,10 @@ struct iOSSettingsView: View {
             defer { if accessed { url.stopAccessingSecurityScopedResource() } }
             do {
                 let data = try Data(contentsOf: url)
-                let counts = try LedgerDataService.importSnapshot(
+                let counts = try await LedgerDataService.importSnapshotAsync(
                     into: modelContext, profileID: profileID,
-                    data: data, passphrase: passphrase
+                    data: data, passphrase: passphrase,
+                    allowProfileMismatch: allowProfileMismatch
                 )
                 let summary = counts.keys.sorted().compactMap { key -> String? in
                     guard let value = counts[key], value > 0 else { return nil }
@@ -220,6 +253,11 @@ struct iOSSettingsView: View {
                 backupMessage = summary.isEmpty
                     ? "Snapshot merged; no new changes."
                     : "Imported \(summary)."
+            } catch let error as LedgerSnapshotError where error == .profileMismatch {
+                backupError = nil
+                pendingMismatchURL = url
+                pendingMismatchPassphrase = passphrase
+                showMismatchAlert = true
             } catch {
                 backupMessage = nil
                 backupError = error.localizedDescription

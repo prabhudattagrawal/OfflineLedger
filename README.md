@@ -4,11 +4,11 @@
 
 <h1 align="center">OfflineLedger</h1>
 
-<p align="center">Private, local-first personal finance for macOS.</p>
+<p align="center">Private, local-first personal finance for macOS and iPhone.</p>
 
-OfflineLedger (Ledger for macOS) is a native SwiftUI app for organizing personal
-finances. Ledger data is stored locally with SwiftData on this Mac; the app
-does not require an HTTP server, browser session, or bundled Python runtime.
+OfflineLedger is a native SwiftUI app for organizing personal finances on
+macOS 26 and iOS 26. Ledger data is stored locally with SwiftData; the app does
+not require an HTTP server, browser session, or bundled Python runtime.
 
 ## Capabilities
 
@@ -18,29 +18,41 @@ does not require an HTTP server, browser session, or bundled Python runtime.
 - Manage accounts, categories and category rules, budgets, recurring items,
   loans, and investments.
 - Scan receipt images or PDFs on-device using Apple Vision, with optional
-  Tesseract OCR when available.
-- Export and import encrypted snapshots of the current profile.
-- Set System, Light, or Dark appearance from **OfflineLedger → Settings…**; manage
-  profile security and data transfer from the in-app Settings page.
+  Tesseract OCR on macOS when available.
+- Export and import encrypted snapshots between a Mac and an iPhone.
+- Set System, Light, or Dark appearance where supported; manage profile
+  security and data transfer from the in-app Settings page.
 
 ## Privacy and setup
 
-Ledger profiles are stored locally on this Mac with SwiftData at
-`~/Library/Application Support/OfflineLedger/LedgerStore.store`. Encrypted
-snapshots use AES-256-GCM with a passphrase-derived key; the passphrase is never
-stored and cannot be recovered. CloudKit sync is not enabled yet.
+Ledger profiles are stored locally on each device with SwiftData. On macOS the
+store is at `~/Library/Application Support/OfflineLedger/LedgerStore.store`.
+Encrypted snapshots use AES-256-GCM with a passphrase-derived key; the
+passphrase is never stored and cannot be recovered. CloudKit sync is not
+enabled yet.
 
-To move a profile to another Mac, use Settings to export an encrypted snapshot
-and import it there with the same snapshot passphrase.
+To move ledger data between devices, export an encrypted snapshot from Settings
+and import it on the other device with the same snapshot passphrase. Imports
+merge newer records, preserve local entries on ties, and ask for confirmation
+when a snapshot came from a different profile.
 
-## Build
+## Build and test
 
 See [INSTALL.md](INSTALL.md) for prerequisites, build/install steps, and
 troubleshooting. The app bundle is built locally and is not committed here.
 
+Run the standalone Swift regression suites with:
+
+```sh
+./Tests/run-tests.sh
+```
+
 ## Version
 
-Native macOS app: **1.4.7 (build 33)**.
+Current app: **1.4.8 (build 34)**.
+
+For a detailed architecture and working-state handoff, see
+[AGENT_HANDOFF.md](AGENT_HANDOFF.md).
 
 The app icon is in [`assets/ledger-app-icon.png`](assets/ledger-app-icon.png).
 For the repository's GitHub social preview, use

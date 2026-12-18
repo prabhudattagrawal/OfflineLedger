@@ -55,12 +55,18 @@ enum LedgerDataService {
         }
         let transactions = try context.fetch(FetchDescriptor<TransactionModel>(
             predicate: #Predicate { $0.profileID == target }
-        )).filter { $0.deletedAt == nil || $0.deletedAt?.isEmpty == true }.sorted {
+        )).sorted {
             if $0.date != $1.date { return $0.date > $1.date }
             return $0.id < $1.id
         }
 
-        let categoryNames = Dictionary(uniqueKeysWithValues: categories.map { ($0.id, $0.name) })
+        // Keep tombstones (deletedAt) in exported/merged state so soft deletes
+        // propagate between devices and dependent rows stay valid. UI views
+        // filter tombstones through LedgerStore.rows and @Query filters.
+        var categoryNames: [String: String] = [:]
+        for category in categories where categoryNames[category.id] == nil {
+            categoryNames[category.id] = category.name
+        }
 
         return [
             "transactions": transactions.map { transactionRow($0, categoryNames: categoryNames) },
@@ -78,17 +84,55 @@ enum LedgerDataService {
 
     static func exportSnapshot(from context: ModelContext, profileID: String,
                                passphrase: String) throws -> Data {
+        try migrateLocalDataIfNeeded(in: context)
         let tables = try loadTables(from: context, profileID: profileID)
         return try LedgerSnapshot.encrypt(tables: tables, profileID: profileID,
                                           passphrase: passphrase)
     }
 
+    /// Export variant that runs PBKDF2 off the main actor for UI callers.
+    static func exportSnapshotAsync(from context: ModelContext, profileID: String,
+                                    passphrase: String) async throws -> Data {
+        try migrateLocalDataIfNeeded(in: context)
+        let tables = try loadTables(from: context, profileID: profileID)
+        return try await LedgerSnapshot.encryptAsync(tables: tables, profileID: profileID,
+                                                     passphrase: passphrase)
+    }
+
     static func importSnapshot(into context: ModelContext, profileID: String,
-                               data: Data, passphrase: String) throws -> [String: Int] {
-        let incoming = try LedgerSnapshot.decrypt(data: data, passphrase: passphrase)
+                               data: Data, passphrase: String,
+                               allowProfileMismatch: Bool = false) throws -> [String: Int] {
+        let payload = try LedgerSnapshot.decryptPayload(data: data, passphrase: passphrase)
+        return try importPayload(payload, into: context, profileID: profileID,
+                                 allowProfileMismatch: allowProfileMismatch)
+    }
+
+    /// Import variant that runs PBKDF2 off the main actor for UI callers.
+    static func importSnapshotAsync(into context: ModelContext, profileID: String,
+                                    data: Data, passphrase: String,
+                                    allowProfileMismatch: Bool = false) async throws -> [String: Int] {
+        let payload = try await LedgerSnapshot.decryptPayloadAsync(data: data, passphrase: passphrase)
+        return try importPayload(payload, into: context, profileID: profileID,
+                                 allowProfileMismatch: allowProfileMismatch)
+    }
+
+    private static func importPayload(_ payload: LedgerSnapshot.Payload,
+                                      into context: ModelContext, profileID: String,
+                                      allowProfileMismatch: Bool) throws -> [String: Int] {
+        if let sourceProfileID = payload.profileID,
+           sourceProfileID != profileID,
+           !allowProfileMismatch {
+            throw LedgerSnapshotError.profileMismatch
+        }
+        try migrateLocalDataIfNeeded(in: context)
         let rawExisting = try loadTables(from: context, profileID: profileID)
         let existing = try LedgerStateValidator.normalizeState(rawExisting)
-        let result = try LedgerSnapshot.merge(existing: existing, incoming: incoming)
+        let result = try LedgerSnapshot.merge(
+            existing: existing,
+            incoming: payload.tables,
+            sourceProfileID: payload.profileID,
+            targetProfileID: profileID
+        )
         try persist(tables: result.tables, previous: existing, into: context, profileID: profileID)
         return result.counts
     }
@@ -99,6 +143,21 @@ enum LedgerDataService {
                         previous: [String: [[String: Any]]],
                         into context: ModelContext,
                         profileID: String) throws {
+        do {
+            try persistChanges(tables: tables, previous: previous,
+                               into: context, profileID: profileID)
+        } catch {
+            // Any fetch/apply failure before the final save must leave the
+            // context as it was before this import/mutation began.
+            if context.hasChanges { context.rollback() }
+            throw error
+        }
+    }
+
+    private static func persistChanges(tables: [String: [[String: Any]]],
+                                       previous: [String: [[String: Any]]],
+                                       into context: ModelContext,
+                                       profileID: String) throws {
         let target = profileID
 
         // Accounts
@@ -338,11 +397,12 @@ enum LedgerDataService {
                 let oldCanonical = oldByID[rowID].map(canonicalRow) ?? ""
                 if oldCanonical != newCanonical {
                     apply(existing, row)
-                    touchSyncDate(existing)
+                    setSyncDate(existing, from: row)
                 }
             } else {
                 let model = insert(row)
                 context.insert(model)
+                setSyncDate(model, from: row)
             }
         }
         for (existingID, model) in existingByID where !newIDs.contains(existingID) {
@@ -350,24 +410,26 @@ enum LedgerDataService {
         }
     }
 
-    private static func touchSyncDate<M: PersistentModel>(_ model: M) {
+    private static func setSyncDate<M: PersistentModel>(_ model: M, from row: [String: Any]) {
+        let updatedAt = (row["updatedAt"] as? String)
+            .flatMap { LedgerDate.timestamp(from: $0) } ?? .now
         switch model {
         case let transaction as TransactionModel:
-            transaction.syncUpdatedAt = .now
+            transaction.syncUpdatedAt = updatedAt
         case let account as AccountModel:
-            account.syncUpdatedAt = .now
+            account.syncUpdatedAt = updatedAt
         case let category as CategoryModel:
-            category.syncUpdatedAt = .now
+            category.syncUpdatedAt = updatedAt
         case let rule as CategoryRuleModel:
-            rule.syncUpdatedAt = .now
+            rule.syncUpdatedAt = updatedAt
         case let budget as BudgetModel:
-            budget.syncUpdatedAt = .now
+            budget.syncUpdatedAt = updatedAt
         case let loan as EmiModel:
-            loan.syncUpdatedAt = .now
+            loan.syncUpdatedAt = updatedAt
         case let investment as InvestmentModel:
-            investment.syncUpdatedAt = .now
+            investment.syncUpdatedAt = updatedAt
         case let recurring as RecurringModel:
-            recurring.syncUpdatedAt = .now
+            recurring.syncUpdatedAt = updatedAt
         default:
             break
         }
@@ -375,50 +437,169 @@ enum LedgerDataService {
 
     // MARK: - Legacy migration
 
-    /// Assigns pre-isolation rows (empty profileID) to the oldest profile and
-    /// seeds default categories for profiles that have none.
+    /// Assigns pre-isolation rows (empty profileID) to the oldest profile,
+    /// seeds default categories once per profile, and repairs legacy
+    /// uncategorized transactions so they can be exported/validated.
     static func migrateLocalDataIfNeeded(in context: ModelContext) throws {
-        let profiles = try context.fetch(FetchDescriptor<ProfileModel>()).sorted {
-            if $0.createdAt != $1.createdAt { return $0.createdAt < $1.createdAt }
-            return $0.syncUpdatedAt < $1.syncUpdatedAt
+        let profiles = try context.fetch(FetchDescriptor<ProfileModel>()).sorted { lhs, rhs in
+            let leftDate = LedgerDate.timestamp(from: lhs.createdAt)
+            let rightDate = LedgerDate.timestamp(from: rhs.createdAt)
+            switch (leftDate, rightDate) {
+            case let (left?, right?):
+                let leftDay = LedgerDate.startOfDay(from: left)
+                let rightDay = LedgerDate.startOfDay(from: right)
+                if leftDay != rightDay { return leftDay < rightDay }
+            case (_?, nil):
+                return true
+            case (nil, _?):
+                return false
+            default:
+                break
+            }
+            if lhs.syncUpdatedAt != rhs.syncUpdatedAt {
+                return lhs.syncUpdatedAt < rhs.syncUpdatedAt
+            }
+            return lhs.id < rhs.id
         }
         guard !profiles.isEmpty else { return }
-        let target = profiles[0].id
-        var changed = false
 
-        for account in try context.fetch(FetchDescriptor<AccountModel>()) where account.profileID.isEmpty {
-            account.profileID = target; changed = true
-        }
-        for category in try context.fetch(FetchDescriptor<CategoryModel>()) where category.profileID.isEmpty {
-            category.profileID = target; changed = true
-        }
-        for rule in try context.fetch(FetchDescriptor<CategoryRuleModel>()) where rule.profileID.isEmpty {
-            rule.profileID = target; changed = true
-        }
-        for budget in try context.fetch(FetchDescriptor<BudgetModel>()) where budget.profileID.isEmpty {
-            budget.profileID = target; changed = true
-        }
-        for loan in try context.fetch(FetchDescriptor<EmiModel>()) where loan.profileID.isEmpty {
-            loan.profileID = target; changed = true
-        }
-        for investment in try context.fetch(FetchDescriptor<InvestmentModel>()) where investment.profileID.isEmpty {
-            investment.profileID = target; changed = true
-        }
-        for recurring in try context.fetch(FetchDescriptor<RecurringModel>()) where recurring.profileID.isEmpty {
-            recurring.profileID = target; changed = true
-        }
-        for transaction in try context.fetch(FetchDescriptor<TransactionModel>()) where transaction.profileID.isEmpty {
-            transaction.profileID = target; changed = true
-        }
-        if changed { try context.save() }
+        do {
+            let target = profiles[0].id
+            var changed = false
 
-        var seeded = false
-        for profile in profiles {
-            if try LedgerModelContainer.ensureDefaultCategories(for: profile.id, in: context) {
-                seeded = true
+            for account in try context.fetch(FetchDescriptor<AccountModel>()) where account.profileID.isEmpty {
+                account.profileID = target; changed = true
             }
+            for category in try context.fetch(FetchDescriptor<CategoryModel>()) where category.profileID.isEmpty {
+                category.profileID = target; changed = true
+            }
+            for rule in try context.fetch(FetchDescriptor<CategoryRuleModel>()) where rule.profileID.isEmpty {
+                rule.profileID = target; changed = true
+            }
+            for budget in try context.fetch(FetchDescriptor<BudgetModel>()) where budget.profileID.isEmpty {
+                budget.profileID = target; changed = true
+            }
+            for loan in try context.fetch(FetchDescriptor<EmiModel>()) where loan.profileID.isEmpty {
+                loan.profileID = target; changed = true
+            }
+            for investment in try context.fetch(FetchDescriptor<InvestmentModel>()) where investment.profileID.isEmpty {
+                investment.profileID = target; changed = true
+            }
+            for recurring in try context.fetch(FetchDescriptor<RecurringModel>()) where recurring.profileID.isEmpty {
+                recurring.profileID = target; changed = true
+            }
+            for transaction in try context.fetch(FetchDescriptor<TransactionModel>()) where transaction.profileID.isEmpty {
+                transaction.profileID = target; changed = true
+            }
+
+            var seeded = false
+            var profilesToMark: [String] = []
+            for profile in profiles {
+                if LedgerModelContainer.hasSeededDefaultCategories(for: profile.id) { continue }
+                let profileID = profile.id
+                let existing = try context.fetch(FetchDescriptor<CategoryModel>(
+                    predicate: #Predicate { $0.profileID == profileID }
+                ))
+                if existing.isEmpty {
+                    if try LedgerModelContainer.ensureDefaultCategories(for: profile.id, in: context) {
+                        seeded = true
+                    }
+                }
+                profilesToMark.append(profile.id)
+            }
+
+            var repaired = false
+            for profile in profiles {
+                let profileID = profile.id
+                let categories = try context.fetch(FetchDescriptor<CategoryModel>(
+                    predicate: #Predicate { $0.profileID == profileID }
+                ))
+                var categoriesByID: [String: CategoryModel] = [:]
+                var categoriesByType: [String: [CategoryModel]] = [:]
+                for category in categories {
+                    categoriesByID[category.id] = category
+                    categoriesByType[category.type, default: []].append(category)
+                }
+                let transactions = try context.fetch(FetchDescriptor<TransactionModel>(
+                    predicate: #Predicate { $0.profileID == profileID }
+                ))
+                for transaction in transactions {
+                    guard let expectedType = categoryType(forTransactionType: transaction.type) else { continue }
+                    if let categoryID = transaction.categoryId,
+                       let category = categoriesByID[categoryID],
+                       category.type == expectedType {
+                        continue
+                    }
+                    let category = try fallbackCategory(
+                        type: expectedType,
+                        profileID: profile.id,
+                        existingByID: categoriesByID,
+                        byType: &categoriesByType,
+                        context: context
+                    )
+                    transaction.categoryId = category.id
+                    let now = Date()
+                    transaction.updatedAt = LedgerDate.timestampString(from: now)
+                    transaction.syncUpdatedAt = now
+                    repaired = true
+                }
+            }
+
+            if changed || seeded || repaired {
+                try context.save()
+            }
+            for profileID in profilesToMark {
+                LedgerModelContainer.markDefaultCategoriesSeeded(for: profileID)
+            }
+        } catch {
+            if context.hasChanges { context.rollback() }
+            throw error
         }
-        if seeded { try context.save() }
+    }
+
+    private static func categoryType(forTransactionType type: String) -> String? {
+        switch type {
+        case "income": return "income"
+        case "investment": return "investment"
+        case "expense", "emi", "refund": return "expense"
+        default: return nil
+        }
+    }
+
+    private static func fallbackCategory(type: String, profileID: String,
+                                         existingByID: [String: CategoryModel],
+                                         byType: inout [String: [CategoryModel]],
+                                         context: ModelContext) throws -> CategoryModel {
+        let candidates = (byType[type] ?? []).sorted {
+            if $0.archived != $1.archived { return !$0.archived }
+            if $0.sortOrder != $1.sortOrder { return $0.sortOrder < $1.sortOrder }
+            return $0.id < $1.id
+        }
+        let preferredID: String
+        let preferredName: String
+        switch type {
+        case "income":
+            preferredID = "default-other-income"; preferredName = "Other Income"
+        case "investment":
+            preferredID = "default-investments"; preferredName = "Investments"
+        default:
+            preferredID = "default-other-expense"; preferredName = "Other Expense"
+        }
+        if let preferred = candidates.first(where: { $0.id == preferredID || $0.name == preferredName }) {
+            return preferred
+        }
+        if let first = candidates.first {
+            return first
+        }
+        let id = existingByID[preferredID] == nil ? preferredID : UUID().uuidString.lowercased()
+        let maxSort = (byType.values.flatMap { $0 }.map(\.sortOrder).max() ?? -1) + 1
+        let created = CategoryModel(
+            id: id, name: preferredName, type: type,
+            sortOrder: maxSort, profileID: profileID
+        )
+        context.insert(created)
+        byType[type, default: []].append(created)
+        return created
     }
 
     // MARK: - Row builders
@@ -475,6 +656,7 @@ enum LedgerDataService {
             "includeInNetWorth": model.includeInNetWorth,
             "archived": model.archived,
             "sortOrder": Int(model.sortOrder),
+            "updatedAt": LedgerDate.timestampString(from: model.syncUpdatedAt),
         ]
     }
 
@@ -485,6 +667,7 @@ enum LedgerDataService {
             "type": model.type,
             "archived": model.archived,
             "sortOrder": Int(model.sortOrder),
+            "updatedAt": LedgerDate.timestampString(from: model.syncUpdatedAt),
         ]
     }
 
@@ -496,6 +679,7 @@ enum LedgerDataService {
             "categoryId": model.categoryId,
             "priority": model.priority,
             "enabled": model.enabled,
+            "updatedAt": LedgerDate.timestampString(from: model.syncUpdatedAt),
         ]
     }
 
@@ -507,6 +691,7 @@ enum LedgerDataService {
             "amount": NSDecimalNumber(decimal: model.amount),
             "rollover": model.rollover,
             "alertThresholds": model.alertThresholds,
+            "updatedAt": LedgerDate.timestampString(from: model.syncUpdatedAt),
         ]
     }
 
@@ -522,6 +707,7 @@ enum LedgerDataService {
             "original": NSDecimalNumber(decimal: model.original),
             "tenureMonths": model.tenureMonths,
             "accountId": model.accountId,
+            "updatedAt": LedgerDate.timestampString(from: model.syncUpdatedAt),
         ]
     }
 
@@ -538,10 +724,11 @@ enum LedgerDataService {
             "value": NSDecimalNumber(decimal: model.value),
             "amount": NSDecimalNumber(decimal: model.amount),
             "date": LedgerDate.string(from: model.date),
-            "updated": model.updated,
+            "updated": model.investmentUpdated,
             "note": ns(model.note),
             "accountId": model.accountId,
             "transferId": ns(model.transferId),
+            "updatedAt": LedgerDate.timestampString(from: model.syncUpdatedAt),
         ]
     }
 
@@ -561,6 +748,7 @@ enum LedgerDataService {
             "enabled": model.enabled,
             "lastPostedDate": ns(model.lastPostedDate.map { LedgerDate.string(from: $0) }),
             "note": ns(model.note),
+            "updatedAt": LedgerDate.timestampString(from: model.syncUpdatedAt),
         ]
     }
 
@@ -665,7 +853,7 @@ enum LedgerDataService {
         model.value = decimal(row, "value")
         model.amount = decimal(row, "amount")
         model.date = dateValue(row, "date")
-        model.updated = string(row, "updated")
+        model.investmentUpdated = string(row, "updated")
         model.note = optionalString(row, "note")
         model.accountId = string(row, "accountId")
         model.transferId = optionalString(row, "transferId")

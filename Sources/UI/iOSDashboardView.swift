@@ -351,11 +351,52 @@ struct ActivityListView: View {
 
     private func delete(_ transaction: TransactionModel) {
         guard auth.enforceSessionValidity(), transaction.profileID == profileID else { return }
-        let now = ISO8601DateFormatter().string(from: Date())
-        transaction.deletedAt = now
-        transaction.updatedAt = now
-        transaction.syncUpdatedAt = Date()
+        let targetProfileID = profileID
+        let transactionID = transaction.id
         do {
+            let allTransactions = try modelContext.fetch(FetchDescriptor<TransactionModel>(
+                predicate: #Predicate { $0.profileID == targetProfileID }
+            ))
+            let allInvestments = try modelContext.fetch(FetchDescriptor<InvestmentModel>(
+                predicate: #Predicate { $0.profileID == targetProfileID }
+            ))
+            if allInvestments.contains(where: { $0.transferId == transactionID }) {
+                errorMessage = "This transfer funds an investment. Update the investment before deleting it."
+                return
+            }
+            let refunds = allTransactions.filter { $0.relatedTransactionId == transactionID }
+            if refunds.contains(where: { ($0.deletedAt ?? "").isEmpty }) {
+                errorMessage = "Delete linked refunds first, then delete this entry."
+                return
+            }
+            let fees = allTransactions.filter {
+                $0.type == "expense" && $0.transferId == transactionID
+                    && ($0.deletedAt ?? "").isEmpty
+            }
+            let now = LedgerDate.timestampString(from: Date())
+            let syncNow = Date()
+            if transaction.type == "emi",
+               let loanID = transaction.loanId,
+               let principal = transaction.principalAmount {
+                let loans = try modelContext.fetch(FetchDescriptor<EmiModel>(
+                    predicate: #Predicate { $0.id == loanID && $0.profileID == targetProfileID }
+                ))
+                if let loan = loans.first {
+                    var balance = loan.balance + principal
+                    var rounded = Decimal()
+                    NSDecimalRound(&rounded, &balance, 2, .plain)
+                    loan.balance = rounded
+                    loan.syncUpdatedAt = syncNow
+                }
+            }
+            for fee in fees {
+                fee.deletedAt = now
+                fee.updatedAt = now
+                fee.syncUpdatedAt = syncNow
+            }
+            transaction.deletedAt = now
+            transaction.updatedAt = now
+            transaction.syncUpdatedAt = syncNow
             try modelContext.save()
         } catch {
             modelContext.rollback()
@@ -597,7 +638,7 @@ struct AddTransactionView: View {
             errorMessage = "Sign in again to add a transaction."
             return
         }
-        let now = ISO8601DateFormatter().string(from: Date())
+        let now = LedgerDate.timestampString(from: Date())
         let transaction = TransactionModel(
             id: UUID().uuidString.lowercased(),
             type: transactionType,

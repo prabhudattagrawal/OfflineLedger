@@ -47,13 +47,46 @@ final class AuthManager: ObservableObject {
     let sessionTimeout: TimeInterval = 12 * 60 * 60 // 12 hours
     private var sessionTimer: Timer?
 
-    // Login attempt tracking
+    // Login attempt tracking. Counts survive relaunches so a restart cannot
+    // reset the 5-failure / 15-minute lockout window.
     private var loginAttempts: [String: Int] = [:]        // usernameKey -> failure count
     private var loginAttemptTimestamps: [String: Date] = [:] // usernameKey -> first failure time
     let loginMaxFailures = 5
     let loginWindowSeconds: TimeInterval = 15 * 60 // 15 minutes
+    static let loginLockoutDefaultsKey = "ledger.loginLockout.v1"
 
-    init() {}
+    private struct PersistedLoginAttempts: Codable {
+        var count: Int
+        var firstAttempt: Date
+    }
+
+    init() {
+        loadLoginAttempts()
+    }
+
+    private func loadLoginAttempts() {
+        guard let data = UserDefaults.standard.data(forKey: Self.loginLockoutDefaultsKey),
+              let decoded = try? JSONDecoder().decode(
+                  [String: PersistedLoginAttempts].self, from: data
+              ) else { return }
+        loginAttempts = decoded.mapValues(\.count)
+        loginAttemptTimestamps = decoded.mapValues(\.firstAttempt)
+    }
+
+    private func persistLoginAttempts() {
+        var persisted: [String: PersistedLoginAttempts] = [:]
+        for (usernameKey, count) in loginAttempts {
+            persisted[usernameKey] = PersistedLoginAttempts(
+                count: count,
+                firstAttempt: loginAttemptTimestamps[usernameKey] ?? .distantPast
+            )
+        }
+        if persisted.isEmpty {
+            UserDefaults.standard.removeObject(forKey: Self.loginLockoutDefaultsKey)
+        } else if let data = try? JSONEncoder().encode(persisted) {
+            UserDefaults.standard.set(data, forKey: Self.loginLockoutDefaultsKey)
+        }
+    }
 
     // MARK: - Validation
 
@@ -140,11 +173,14 @@ final class AuthManager: ObservableObject {
                 loginAttemptTimestamps[usernameKey] = now
             }
         }
+        persistLoginAttempts()
     }
 
     private func resetFailures(usernameKey: String) {
+        guard loginAttempts[usernameKey] != nil || loginAttemptTimestamps[usernameKey] != nil else { return }
         loginAttempts[usernameKey] = nil
         loginAttemptTimestamps[usernameKey] = nil
+        persistLoginAttempts()
     }
 
     func isLocked(usernameKey: String) -> Bool {
@@ -241,12 +277,13 @@ final class AuthManager: ObservableObject {
                 throw AuthError.unknown("Could not secure the password: \(error.localizedDescription)")
             }
         }
+        let now = Date()
         let profile = ProfileModel(
             id: UUID().uuidString.lowercased(),
             fullName: fullName.trimmingCharacters(in: .whitespacesAndNewlines),
             username: trimmedUsername,
             usernameKey: usernameKey,
-            createdAt: Date().formatted(.dateTime.year().month().day()),
+            createdAt: LedgerDate.timestampString(from: now),
             passwordHash: passwordHash
         )
         context.insert(profile)
@@ -257,6 +294,7 @@ final class AuthManager: ObservableObject {
             context.rollback()
             throw AuthError.unknown("Could not save the profile: \(error.localizedDescription)")
         }
+        LedgerModelContainer.markDefaultCategoriesSeeded(for: profile.id)
 
         beginSession(for: profile.id)
         return profile

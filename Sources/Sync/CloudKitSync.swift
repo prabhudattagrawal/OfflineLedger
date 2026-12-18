@@ -1,4 +1,5 @@
 import CloudKit
+import CryptoKit
 import Foundation
 
 // MARK: - CloudKit container identifier
@@ -7,6 +8,16 @@ enum LedgerCloudKit {
     static let containerIdentifier = "iCloud.com.malhuwan.offlineledger"
     static let database = CKContainer(identifier: containerIdentifier).privateCloudDatabase
     static let container = CKContainer(identifier: containerIdentifier)
+
+    /// Deterministic CloudKit record name that stays unique when two profiles
+    /// independently use the same local row id (for example default categories).
+    static func recordID(recordType: RecordType, profileID: String, modelID: String) -> CKRecord.ID {
+        let digest = SHA256.hash(data: Data(
+            "\(recordType.rawValue)\u{0}\(profileID)\u{0}\(modelID)".utf8
+        ))
+        let name = Data(digest).map { String(format: "%02x", $0) }.joined().prefix(32)
+        return CKRecord.ID(recordName: String(name))
+    }
 
     // MARK: - Record types
 
@@ -28,6 +39,8 @@ enum LedgerCloudKit {
 enum LedgerCKField {
     // Common
     static let id = "id"
+    static let modelID = "modelID"
+    static let profileID = "profileID"
     static let generation = "generation"
     static let syncUpdatedAt = "syncUpdatedAt"
 
@@ -118,7 +131,9 @@ extension LedgerCloudKit {
     /// Create a CKRecord from a ProfileModel.
     static func record(from profile: any LedgerProfile) -> CKRecord {
         let record = CKRecord(recordType: RecordType.profile.rawValue,
-                              recordID: CKRecord.ID(recordName: profile.id))
+                              recordID: recordID(recordType: .profile, profileID: profile.id, modelID: profile.id))
+        record[LedgerCKField.profileID] = profile.id as NSString
+        record[LedgerCKField.modelID] = profile.id as NSString
         record[LedgerCKField.fullName] = profile.fullName as NSString
         record[LedgerCKField.username] = profile.username as NSString
         record[LedgerCKField.usernameKey] = profile.usernameKey as NSString
@@ -132,10 +147,12 @@ extension LedgerCloudKit {
     /// Create a CKRecord from a TransactionModel.
     static func record(from transaction: any LedgerTransaction) -> CKRecord {
         let record = CKRecord(recordType: RecordType.transaction.rawValue,
-                              recordID: CKRecord.ID(recordName: transaction.id))
+                              recordID: recordID(recordType: .transaction, profileID: transaction.profileID, modelID: transaction.id))
+        record[LedgerCKField.profileID] = transaction.profileID as NSString
+        record[LedgerCKField.modelID] = transaction.id as NSString
         record[LedgerCKField.type] = transaction.type as NSString
         record[LedgerCKField.title] = transaction.title as NSString
-        record[LedgerCKField.note] = (transaction.note ?? "") as NSString
+        record[LedgerCKField.note] = transaction.note as NSString
         record[LedgerCKField.amount] = NSDecimalNumber(decimal: transaction.amount)
         record[LedgerCKField.date] = transaction.date as NSDate
         record[LedgerCKField.currency] = transaction.currency as NSString
@@ -149,7 +166,7 @@ extension LedgerCloudKit {
         record[LedgerCKField.time] = (transaction.time ?? "") as NSString
         record[LedgerCKField.timezone] = (transaction.timezone ?? "") as NSString
         record[LedgerCKField.createdAt] = transaction.createdAt as NSString
-        record[LedgerCKField.updatedAt] = (transaction.updatedAt ?? "") as NSString
+        record[LedgerCKField.updatedAt] = transaction.updatedAt as NSString
         record[LedgerCKField.source] = (transaction.source ?? "") as NSString
         record[LedgerCKField.deletedAt] = (transaction.deletedAt ?? "") as NSString
         if let principal = transaction.principalAmount {
@@ -170,7 +187,9 @@ extension LedgerCloudKit {
     /// Create a CKRecord from an AccountModel.
     static func record(from account: any LedgerAccount) -> CKRecord {
         let record = CKRecord(recordType: RecordType.account.rawValue,
-                              recordID: CKRecord.ID(recordName: account.id))
+                              recordID: recordID(recordType: .account, profileID: account.profileID, modelID: account.id))
+        record[LedgerCKField.profileID] = account.profileID as NSString
+        record[LedgerCKField.modelID] = account.id as NSString
         record[LedgerCKField.name] = account.name as NSString
         record[LedgerCKField.type] = account.type as NSString
         record[LedgerCKField.currency] = account.currency as NSString
@@ -187,7 +206,9 @@ extension LedgerCloudKit {
     /// Create a CKRecord from a CategoryModel.
     static func record(from category: any LedgerCategory) -> CKRecord {
         let record = CKRecord(recordType: RecordType.category.rawValue,
-                              recordID: CKRecord.ID(recordName: category.id))
+                              recordID: recordID(recordType: .category, profileID: category.profileID, modelID: category.id))
+        record[LedgerCKField.profileID] = category.profileID as NSString
+        record[LedgerCKField.modelID] = category.id as NSString
         record[LedgerCKField.name] = category.name as NSString
         record[LedgerCKField.type] = category.type as NSString
         record[LedgerCKField.archived] = category.archived
@@ -200,7 +221,9 @@ extension LedgerCloudKit {
     /// Create a CKRecord from a CategoryRuleModel.
     static func record(from rule: any LedgerCategoryRule) -> CKRecord {
         let record = CKRecord(recordType: RecordType.categoryRule.rawValue,
-                              recordID: CKRecord.ID(recordName: rule.id))
+                              recordID: recordID(recordType: .categoryRule, profileID: rule.profileID, modelID: rule.id))
+        record[LedgerCKField.profileID] = rule.profileID as NSString
+        record[LedgerCKField.modelID] = rule.id as NSString
         record[LedgerCKField.pattern] = rule.pattern as NSString
         record[LedgerCKField.matchType] = rule.matchType as NSString
         record[LedgerCKField.categoryId] = rule.categoryId as NSString
@@ -214,7 +237,9 @@ extension LedgerCloudKit {
     /// Create a CKRecord from a BudgetModel.
     static func record(from budget: any LedgerBudget) -> CKRecord {
         let record = CKRecord(recordType: RecordType.budget.rawValue,
-                              recordID: CKRecord.ID(recordName: budget.id))
+                              recordID: recordID(recordType: .budget, profileID: budget.profileID, modelID: budget.id))
+        record[LedgerCKField.profileID] = budget.profileID as NSString
+        record[LedgerCKField.modelID] = budget.id as NSString
         record[LedgerCKField.period] = budget.period as NSString
         record[LedgerCKField.categoryId] = budget.categoryId as NSString
         record[LedgerCKField.amount] = NSDecimalNumber(decimal: budget.amount)
@@ -228,7 +253,9 @@ extension LedgerCloudKit {
     /// Create a CKRecord from an EmiModel.
     static func record(from emi: any LedgerEmi) -> CKRecord {
         let record = CKRecord(recordType: RecordType.emi.rawValue,
-                              recordID: CKRecord.ID(recordName: emi.id))
+                              recordID: recordID(recordType: .emi, profileID: emi.profileID, modelID: emi.id))
+        record[LedgerCKField.profileID] = emi.profileID as NSString
+        record[LedgerCKField.modelID] = emi.id as NSString
         record[LedgerCKField.name] = emi.name as NSString
         record[LedgerCKField.lender] = emi.lender as NSString
         record[LedgerCKField.emi] = NSDecimalNumber(decimal: emi.emi)
@@ -246,7 +273,9 @@ extension LedgerCloudKit {
     /// Create a CKRecord from an InvestmentModel.
     static func record(from investment: any LedgerInvestment) -> CKRecord {
         let record = CKRecord(recordType: RecordType.investment.rawValue,
-                              recordID: CKRecord.ID(recordName: investment.id))
+                              recordID: recordID(recordType: .investment, profileID: investment.profileID, modelID: investment.id))
+        record[LedgerCKField.profileID] = investment.profileID as NSString
+        record[LedgerCKField.modelID] = investment.id as NSString
         record[LedgerCKField.investmentType] = investment.type as NSString
         record[LedgerCKField.title] = investment.title as NSString
         record[LedgerCKField.name] = investment.name as NSString
@@ -254,7 +283,7 @@ extension LedgerCloudKit {
         record[LedgerCKField.units] = investment.units
         record[LedgerCKField.cost] = NSDecimalNumber(decimal: investment.cost)
         record[LedgerCKField.value] = NSDecimalNumber(decimal: investment.value)
-        record[LedgerCKField.investmentUpdated] = investment.updated as NSString
+        record[LedgerCKField.investmentUpdated] = investment.investmentUpdated as NSString
         record[LedgerCKField.accountId] = investment.accountId as NSString
         record[LedgerCKField.transferId] = (investment.transferId ?? "") as NSString
         record[LedgerCKField.generation] = investment.generation.uuidString as NSString
@@ -265,7 +294,9 @@ extension LedgerCloudKit {
     /// Create a CKRecord from a RecurringModel.
     static func record(from recurring: any LedgerRecurring) -> CKRecord {
         let record = CKRecord(recordType: RecordType.recurring.rawValue,
-                              recordID: CKRecord.ID(recordName: recurring.id))
+                              recordID: recordID(recordType: .recurring, profileID: recurring.profileID, modelID: recurring.id))
+        record[LedgerCKField.profileID] = recurring.profileID as NSString
+        record[LedgerCKField.modelID] = recurring.id as NSString
         record[LedgerCKField.title] = recurring.title as NSString
         record[LedgerCKField.type] = recurring.type as NSString
         record[LedgerCKField.categoryId] = recurring.categoryId as NSString
@@ -300,7 +331,7 @@ extension LedgerCloudKit {
             return nil
         }
         return ProfileModel(
-            id: record.recordID.recordName,
+            id: record[LedgerCKField.modelID] as? String ?? record.recordID.recordName,
             fullName: fullName,
             username: username,
             usernameKey: usernameKey,
@@ -327,7 +358,7 @@ extension LedgerCloudKit {
             return nil
         }
         return TransactionModel(
-            id: record.recordID.recordName,
+            id: record[LedgerCKField.modelID] as? String ?? record.recordID.recordName,
             type: type,
             title: title,
             note: record[LedgerCKField.note] as? String ?? "",
@@ -354,7 +385,8 @@ extension LedgerCloudKit {
             transferToAccountId: record[LedgerCKField.transferToAccountId] as? String,
             relatedTransactionId: record[LedgerCKField.relatedTransactionId] as? String,
             generation: generation,
-            syncUpdatedAt: syncUpdatedAt
+            syncUpdatedAt: syncUpdatedAt,
+            profileID: record[LedgerCKField.profileID] as? String ?? ""
         )
     }
 
@@ -371,7 +403,7 @@ extension LedgerCloudKit {
             return nil
         }
         return AccountModel(
-            id: record.recordID.recordName,
+            id: record[LedgerCKField.modelID] as? String ?? record.recordID.recordName,
             name: name,
             type: type,
             currency: currency,
@@ -381,7 +413,8 @@ extension LedgerCloudKit {
             archived: record[LedgerCKField.archived] as? Bool ?? false,
             sortOrder: record[LedgerCKField.sortOrder] as? Int64 ?? 0,
             generation: generation,
-            syncUpdatedAt: syncUpdatedAt
+            syncUpdatedAt: syncUpdatedAt,
+            profileID: record[LedgerCKField.profileID] as? String ?? ""
         )
     }
 
@@ -395,13 +428,14 @@ extension LedgerCloudKit {
             return nil
         }
         return CategoryModel(
-            id: record.recordID.recordName,
+            id: record[LedgerCKField.modelID] as? String ?? record.recordID.recordName,
             name: name,
             type: type,
             archived: record[LedgerCKField.archived] as? Bool ?? false,
             sortOrder: record[LedgerCKField.sortOrder] as? Int64 ?? 0,
             generation: generation,
-            syncUpdatedAt: syncUpdatedAt
+            syncUpdatedAt: syncUpdatedAt,
+            profileID: record[LedgerCKField.profileID] as? String ?? ""
         )
     }
 
@@ -416,14 +450,15 @@ extension LedgerCloudKit {
             return nil
         }
         return CategoryRuleModel(
-            id: record.recordID.recordName,
+            id: record[LedgerCKField.modelID] as? String ?? record.recordID.recordName,
             pattern: pattern,
             matchType: matchType,
             categoryId: categoryId,
             priority: record[LedgerCKField.priority] as? Int ?? 0,
             enabled: record[LedgerCKField.enabled] as? Bool ?? true,
             generation: generation,
-            syncUpdatedAt: syncUpdatedAt
+            syncUpdatedAt: syncUpdatedAt,
+            profileID: record[LedgerCKField.profileID] as? String ?? ""
         )
     }
 
@@ -439,14 +474,15 @@ extension LedgerCloudKit {
         }
         let thresholds = (record[LedgerCKField.alertThresholds] as? [NSNumber])?.map { $0.intValue } ?? []
         return BudgetModel(
-            id: record.recordID.recordName,
+            id: record[LedgerCKField.modelID] as? String ?? record.recordID.recordName,
             period: period,
             categoryId: categoryId,
             amount: amount,
             rollover: record[LedgerCKField.rollover] as? Bool ?? false,
             alertThresholds: thresholds,
             generation: generation,
-            syncUpdatedAt: syncUpdatedAt
+            syncUpdatedAt: syncUpdatedAt,
+            profileID: record[LedgerCKField.profileID] as? String ?? ""
         )
     }
 
@@ -462,7 +498,7 @@ extension LedgerCloudKit {
             return nil
         }
         return EmiModel(
-            id: record.recordID.recordName,
+            id: record[LedgerCKField.modelID] as? String ?? record.recordID.recordName,
             name: name,
             lender: lender,
             emi: emi,
@@ -473,7 +509,8 @@ extension LedgerCloudKit {
             tenureMonths: record[LedgerCKField.tenureMonths] as? Int ?? 1,
             accountId: record[LedgerCKField.accountId] as? String ?? "",
             generation: generation,
-            syncUpdatedAt: syncUpdatedAt
+            syncUpdatedAt: syncUpdatedAt,
+            profileID: record[LedgerCKField.profileID] as? String ?? ""
         )
     }
 
@@ -493,7 +530,7 @@ extension LedgerCloudKit {
             return nil
         }
         return InvestmentModel(
-            id: record.recordID.recordName,
+            id: record[LedgerCKField.modelID] as? String ?? record.recordID.recordName,
             type: type,
             title: title,
             name: name,
@@ -509,7 +546,8 @@ extension LedgerCloudKit {
             accountId: record[LedgerCKField.accountId] as? String ?? "",
             transferId: record[LedgerCKField.transferId] as? String,
             generation: generation,
-            syncUpdatedAt: syncUpdatedAt
+            syncUpdatedAt: syncUpdatedAt,
+            profileID: record[LedgerCKField.profileID] as? String ?? ""
         )
     }
 
@@ -527,7 +565,7 @@ extension LedgerCloudKit {
             return nil
         }
         return RecurringModel(
-            id: record.recordID.recordName,
+            id: record[LedgerCKField.modelID] as? String ?? record.recordID.recordName,
             title: title,
             type: type,
             categoryId: categoryId,
@@ -542,7 +580,8 @@ extension LedgerCloudKit {
             lastPostedDate: record[LedgerCKField.lastPostedDate] as? Date,
             note: record[LedgerCKField.note] as? String,
             generation: generation,
-            syncUpdatedAt: syncUpdatedAt
+            syncUpdatedAt: syncUpdatedAt,
+            profileID: record[LedgerCKField.profileID] as? String ?? ""
         )
     }
 }
@@ -599,6 +638,7 @@ protocol LedgerTransaction {
     var relatedTransactionId: String? { get }
     var generation: UUID { get }
     var syncUpdatedAt: Date { get }
+    var profileID: String { get }
 }
 
 protocol LedgerAccount {
@@ -613,6 +653,7 @@ protocol LedgerAccount {
     var sortOrder: Int64 { get }
     var generation: UUID { get }
     var syncUpdatedAt: Date { get }
+    var profileID: String { get }
 }
 
 protocol LedgerCategory {
@@ -623,6 +664,7 @@ protocol LedgerCategory {
     var sortOrder: Int64 { get }
     var generation: UUID { get }
     var syncUpdatedAt: Date { get }
+    var profileID: String { get }
 }
 
 protocol LedgerCategoryRule {
@@ -634,6 +676,7 @@ protocol LedgerCategoryRule {
     var enabled: Bool { get }
     var generation: UUID { get }
     var syncUpdatedAt: Date { get }
+    var profileID: String { get }
 }
 
 protocol LedgerBudget {
@@ -645,6 +688,7 @@ protocol LedgerBudget {
     var alertThresholds: [Int] { get }
     var generation: UUID { get }
     var syncUpdatedAt: Date { get }
+    var profileID: String { get }
 }
 
 protocol LedgerEmi {
@@ -660,6 +704,7 @@ protocol LedgerEmi {
     var accountId: String { get }
     var generation: UUID { get }
     var syncUpdatedAt: Date { get }
+    var profileID: String { get }
 }
 
 protocol LedgerInvestment {
@@ -671,11 +716,12 @@ protocol LedgerInvestment {
     var units: Double { get }
     var cost: Decimal { get }
     var value: Decimal { get }
-    var updated: String { get }
+    var investmentUpdated: String { get }
     var accountId: String { get }
     var transferId: String? { get }
     var generation: UUID { get }
     var syncUpdatedAt: Date { get }
+    var profileID: String { get }
 }
 
 protocol LedgerRecurring {
@@ -694,6 +740,7 @@ protocol LedgerRecurring {
     var lastPostedDate: Date? { get }
     var generation: UUID { get }
     var syncUpdatedAt: Date { get }
+    var profileID: String { get }
 }
 
 // MARK: - Sync engine

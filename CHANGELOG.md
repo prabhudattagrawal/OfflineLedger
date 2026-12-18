@@ -2,6 +2,56 @@
 
 All notable changes to OfflineLedger are documented here.
 
+## [1.4.8] - 2026-12-18: M8 integration hardening
+
+### Added
+
+- Standalone Mac↔iPhone snapshot integration coverage using two independent
+  SwiftData stores, including every ledger table, exact decimal money,
+  cross-device edits, and soft-delete tombstones.
+- `Tests/run-tests.sh` to build and run the storage/snapshot and receipt suites.
+- Profile-mismatch confirmation when importing a snapshot from another profile.
+- Persistent login lockout state across app relaunches.
+- Detailed `AGENT_HANDOFF.md` project documentation for future agents.
+
+### Changed
+
+- Version bumped to 1.4.8 (build 34).
+- Snapshot money fields are encoded as decimal strings; legacy numeric payloads
+  are tolerated only for sub-micro-unit binary-fraction noise.
+- Soft-deleted transactions are preserved as tombstones through export, merge,
+  and import, while UI layers continue to hide them.
+- iOS transaction deletion now guards refunds and investment-linked transfers
+  and restores the EMI loan balance from the deleted payment principal.
+- Legacy uncategorized or wrongly categorized transactions are repaired during
+  migration so they can be exported and validated.
+- Mac record-editor money fields parse through `Decimal` instead of `Double`.
+- Profile ordering compares parsed creation dates, then `syncUpdatedAt`, then ID.
+- Snapshot merge keeps local rows on untimestamped conflicts, merges categories
+  by natural key, remaps cross-profile category IDs, and resolves same-category
+  budget conflicts deterministically.
+- Snapshot encryption/decryption in UI flows runs PBKDF2 off the main actor and
+  accepts only the fixed 310,000-iteration work factor.
+- `build-app.sh` stages, signs, and verifies a new bundle before replacing an
+  installed app, preserving the previous installation on failure.
+- CloudKit dormant record mapping uses deterministic profile-scoped record IDs.
+- Stale macOS-only wording, unused local-networking allowance, and unused
+  CloudKit entitlement contents were removed.
+
+### Fixed
+
+- Critical macOS `StateObject` wiring bug where `LedgerStore.configure(...)` was
+  called on a throwaway store instance.
+- Whole-number parsing no longer traps for values at or above `2^63`.
+- Regex category rules are accepted by validation and category suggestions.
+- SwiftData persist operations roll back partial changes when a fetch or save
+  fails.
+- Migration no longer swallows errors or re-seeds categories after a profile
+  intentionally has zero categories.
+- `InvestmentModel` persistence property renamed from `updated` to
+  `investmentUpdated` because SwiftData’s generated persistence code crashed for
+  that property name. The snapshot JSON key remains `updated`.
+
 ## [1.4.7] - 2026-12-18: Bugfix release
 
 ### Fixed

@@ -81,7 +81,7 @@ struct AuthView: View {
             .foregroundStyle(.tint)
 
             Text(createMode
-                 ? "Without a password, anyone with access to \(deviceName) can sign in, and the profile cannot be unlocked on other devices."
+                 ? "Without a password, anyone with access to \(deviceName) can sign in. Encrypted snapshots use their own passphrase."
                  : "Without a password, anyone with access to \(deviceName) can sign in.")
                 .font(.caption)
                 .foregroundStyle(.secondary)
@@ -103,7 +103,7 @@ struct AuthView: View {
 
             do {
                 if createMode {
-                    try await auth.createProfile(fullName: fullName, username: username, password: password)
+                    _ = try await auth.createProfile(fullName: fullName, username: username, password: password)
                 } else {
                     _ = try await auth.signIn(username: username, password: password)
                 }
