@@ -1,3 +1,4 @@
+#if os(iOS)
 import SwiftUI
 import SwiftData
 import UniformTypeIdentifiers
@@ -28,9 +29,9 @@ struct LedgerSnapshotDocument: FileDocument {
 // MARK: - iOS Settings view
 
 struct iOSSettingsView: View {
-    @Environment(\.dismiss) private var dismiss
     @Environment(\.modelContext) private var modelContext
     @EnvironmentObject private var auth: AuthManager
+    @EnvironmentObject private var store: LedgerStore
     @Query private var profiles: [ProfileModel]
     @State private var showChangePassword = false
     @State private var snapshotPassphrase = ""
@@ -56,7 +57,7 @@ struct iOSSettingsView: View {
     }
 
     var body: some View {
-        NavigationStack {
+        Group {
             Form {
                 Section("Account") {
                     LabeledContent("Username", value: profile?.username ?? "—")
@@ -97,26 +98,30 @@ struct iOSSettingsView: View {
                         .foregroundStyle(.secondary)
                 }
 
-                Section("Storage") {
-                    LabeledContent("Location", value: "On this iPhone")
+                Section("Ledger") {
+                    NavigationLink("Category rules") { iOSCategoryRulesView() }
+                    NavigationLink("Budget progress") { iOSBudgetsView() }
+                    NavigationLink("Account balances") { iOSAccountsView() }
+                }
+
+                Section("Data health") {
+                    LabeledContent("Storage", value: "SwiftData on this iPhone")
                     LabeledContent("iCloud sync", value: "Not enabled yet")
+                    LabeledContent("Snapshot format", value: "LEDGER-ENC-1")
+                    LabeledContent("Transactions", value: "\(store.rows("transactions").count)")
+                    LabeledContent("Accounts", value: "\(store.rows("accounts").count)")
+                    LabeledContent("Status", value: store.status)
                     LabeledContent("Version", value: versionText)
                 }
 
                 Section {
                     Button("Sign out", role: .destructive) {
                         auth.signOut()
-                        dismiss()
                     }
                 }
             }
             .navigationTitle("Settings")
             .inlineNavigationTitle()
-            .toolbar {
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("Done") { dismiss() }
-                }
-            }
             .sheet(isPresented: $showChangePassword) {
                 ChangePasswordView()
             }
@@ -246,6 +251,7 @@ struct iOSSettingsView: View {
                     data: data, passphrase: passphrase,
                     allowProfileMismatch: allowProfileMismatch
                 )
+                await store.load()
                 let summary = counts.keys.sorted().compactMap { key -> String? in
                     guard let value = counts[key], value > 0 else { return nil }
                     return "\(key): \(value)"
@@ -352,3 +358,4 @@ struct ChangePasswordView: View {
         }
     }
 }
+#endif

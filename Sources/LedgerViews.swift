@@ -1,6 +1,5 @@
 #if os(macOS)
 import AppKit
-import Charts
 import CoreGraphics
 import ImageIO
 import PDFKit
@@ -8,54 +7,6 @@ import SwiftUI
 import UniformTypeIdentifiers
 import Vision
 import FoundationModels
-
-extension Color {
-    static let ledgerAccent = Color(nsColor: NSColor(name: nil) { appearance in
-        let dark = appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
-        return dark
-            ? NSColor(srgbRed: 0x00 / 255.0, green: 0xB8 / 255.0, blue: 0xBB / 255.0, alpha: 1)
-            : NSColor(srgbRed: 0x00 / 255.0, green: 0x90 / 255.0, blue: 0x93 / 255.0, alpha: 1)
-    })
-}
-
-private enum LedgerPage: String, CaseIterable, Identifiable {
-    case overview = "Overview"
-    case activity = "Activity"
-    case accounts = "Accounts"
-    case categories = "Categories"
-    case budgets = "Budgets"
-    case recurring = "Recurring"
-    case loans = "Loans"
-    case investments = "Investments"
-    case settings = "Settings"
-
-    var id: String { rawValue }
-    var symbol: String {
-        switch self {
-        case .overview: "square.grid.2x2"
-        case .activity: "list.bullet.rectangle"
-        case .accounts: "building.columns"
-        case .categories: "tag"
-        case .budgets: "chart.pie"
-        case .recurring: "arrow.clockwise"
-        case .loans: "house"
-        case .investments: "chart.line.uptrend.xyaxis"
-        case .settings: "gearshape"
-        }
-    }
-    var table: LedgerTable? {
-        switch self {
-        case .activity: .transactions
-        case .accounts: .accounts
-        case .categories: .categories
-        case .budgets: .budgets
-        case .recurring: .recurring
-        case .loans: .emis
-        case .investments: .investments
-        default: nil
-        }
-    }
-}
 
 private struct NavigateLedgerPageKey: EnvironmentKey {
     static let defaultValue: (LedgerPage) -> Void = { _ in }
@@ -197,33 +148,6 @@ private struct AccountView: View {
     @EnvironmentObject private var store: LedgerStore
     @State private var editor: EditorSelection?
 
-    private var balances: [AccountBalance] {
-        store.rows("accounts").map { account in
-            let id = string(account["id"])
-            var balance = amount(account["openingBalance"])
-            for transaction in store.rows("transactions") {
-                let transactionAmount = amount(transaction["amount"])
-                if string(transaction["accountId"]) == id {
-                    switch string(transaction["type"]) {
-                    case "income", "refund": balance += transactionAmount
-                    case "expense", "emi", "investment", "transfer": balance -= transactionAmount
-                    case "adjustment": balance += transactionAmount
-                    default: break
-                    }
-                }
-                if string(transaction["type"]) == "transfer" && string(transaction["transferToAccountId"]) == id {
-                    balance += transactionAmount
-                }
-            }
-            return AccountBalance(
-                name: string(account["name"]),
-                type: string(account["type"]),
-                balance: balance,
-                record: account
-            )
-        }
-    }
-
     var body: some View {
         VStack(spacing: 0) {
             HStack {
@@ -240,7 +164,7 @@ private struct AccountView: View {
             }
             .padding(24)
             List {
-                ForEach(Array(balances.enumerated()), id: \.offset) { _, item in
+                ForEach(store.accountBalances) { item in
                     HStack {
                         Image(systemName: "building.columns")
                             .foregroundStyle(Color.ledgerAccent)
@@ -248,20 +172,20 @@ private struct AccountView: View {
                             .background(Color.ledgerAccent.opacity(0.1), in: RoundedRectangle(cornerRadius: 11))
                         VStack(alignment: .leading, spacing: 4) {
                             Text(item.name).font(.headline)
-                            Text("\(item.type.capitalized) · \(string(item.record["currency"])) · Opening \(money(amount(item.record["openingBalance"])))")
+                            Text("\(optionLabel(item.type)) · \(string(item.record["currency"])) · Opening \(money(amount(item.record["openingBalance"]), currency: item.currency))")
                                 .font(.caption).foregroundStyle(.secondary)
                         }
                         Spacer()
-                        Text(money(item.balance)).font(.headline.monospacedDigit())
+                        Text(ledgerMoney(item.balance, currencyCode: item.currency)).font(.headline.monospacedDigit())
                         Button { editor = EditorSelection(table: .accounts, record: item.record) } label: {
                             Image(systemName: "pencil")
                         }
                         .buttonStyle(.borderless)
                         if bool(item.record["archived"]) {
-                            Button("Reopen") { Task { await setArchive(item.record, archived: false) } }
+                            Button("Reopen") { Task { await store.setArchived(.accounts, record: item.record, archived: false) } }
                                 .buttonStyle(.borderless)
                         } else {
-                            Button("Archive") { Task { await setArchive(item.record, archived: true) } }
+                            Button("Archive") { Task { await store.setArchived(.accounts, record: item.record, archived: true) } }
                                 .buttonStyle(.borderless)
                         }
                         Button(role: .destructive) {
@@ -279,12 +203,6 @@ private struct AccountView: View {
         .sheet(item: $editor) { selection in
             NativeRecordEditor(selection: selection, store: store).environmentObject(store)
         }
-    }
-
-    private func setArchive(_ source: [String: Any], archived: Bool) async {
-        var record = source
-        record["archived"] = archived
-        await store.update(.accounts, id: string(source["id"]), record: record)
     }
 }
 
@@ -312,7 +230,7 @@ private struct CategoryView: View {
                     HStack {
                         VStack(alignment: .leading, spacing: 4) {
                             Text(string(record["name"])).font(.headline)
-                            Text(string(record["type"]).capitalized).font(.caption).foregroundStyle(.secondary)
+                            Text(optionLabel(string(record["type"]))).font(.caption).foregroundStyle(.secondary)
                         }
                         Spacer()
                         Text(bool(record["archived"]) ? "Archived" : "")
@@ -323,9 +241,7 @@ private struct CategoryView: View {
                         .buttonStyle(.borderless)
                         Button(bool(record["archived"]) ? "Reopen" : "Archive") {
                             Task {
-                                var updated = record
-                                updated["archived"] = !bool(record["archived"])
-                                await store.update(.categories, id: string(record["id"]), record: updated)
+                                await store.setArchived(.categories, record: record, archived: !bool(record["archived"]))
                             }
                         }
                         .buttonStyle(.borderless)
@@ -351,29 +267,7 @@ private struct BudgetView: View {
     @State private var editor: EditorSelection?
     @State private var month = String(dateString(.now).prefix(7))
 
-    private var months: [String] {
-        Array(Set(store.rows("budgets").compactMap { $0["period"] as? String } + [String(dateString(.now).prefix(7))]))
-            .sorted(by: >)
-    }
-    private var progress: [BudgetProgress] {
-        store.rows("budgets").filter { string($0["period"]) == month }.map { budget in
-            let categoryID = string(budget["categoryId"])
-            let category = store.rows("categories").first { string($0["id"]) == categoryID }
-            let spent = store.rows("transactions").filter {
-                monthKey($0["date"]) == month &&
-                ["expense", "emi"].contains(string($0["type"])) &&
-                (categoryID.isEmpty || string($0["categoryId"]) == categoryID)
-            }.reduce(0) { $0 + amount($1["amount"]) }
-            let limit = amount(budget["amount"])
-            return BudgetProgress(
-                id: string(budget["id"]),
-                name: category.map { string($0["name"]) } ?? "Overall budget",
-                spent: spent,
-                limit: limit,
-                progress: limit > 0 ? min(1.5, spent / limit) : 0
-            )
-        }
-    }
+    private var progress: [BudgetProgress] { store.budgetProgress(month: month) }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -385,7 +279,7 @@ private struct BudgetView: View {
                 }
                 Spacer()
                 Picker("Month", selection: $month) {
-                    ForEach(months, id: \.self) { Text(monthLabel($0)).tag($0) }
+                    ForEach(store.budgetMonths, id: \.self) { Text(monthLabel($0)).tag($0) }
                 }
                 .frame(width: 170)
                 Button { editor = EditorSelection(table: .budgets, record: nil) } label: {
@@ -522,23 +416,12 @@ private struct OverviewView: View {
     @EnvironmentObject private var store: LedgerStore
     @State private var month = Calendar.current.dateInterval(of: .month, for: .now)?.start ?? .now
 
-    private var transactions: [[String: Any]] {
-        store.rows("transactions").filter { monthKey($0["date"]) == monthKey(dateString(month)) }
-            .sorted { string($0["date"]) > string($1["date"]) }
-    }
-    private var income: Double {
-        transactions.filter { string($0["type"]) == "income" }
-            .reduce(0) { $0 + amount($1["amount"]) }
-    }
-    private var expenses: Double {
-        transactions.filter { ["expense", "emi", "refund"].contains(string($0["type"])) }
-            .reduce(0) { $0 + (string($1["type"]) == "refund" ? -amount($1["amount"]) : amount($1["amount"])) }
-    }
     private var monthLabel: String {
         month.formatted(.dateTime.month(.wide).year())
     }
 
     var body: some View {
+        let overview = LedgerOverview(month: month, transactions: store.rows("transactions"))
         ScrollView {
             VStack(alignment: .leading, spacing: 22) {
                 HStack {
@@ -555,49 +438,15 @@ private struct OverviewView: View {
                     .buttonStyle(.bordered)
                 }
                 LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible()), GridItem(.flexible()), GridItem(.flexible())], spacing: 18) {
-                    MetricCard(title: "Income", value: money(income), symbol: "arrow.down.left", tint: .green)
-                    MetricCard(title: "Outflow", value: money(expenses), symbol: "arrow.up.right", tint: .red)
-                    MetricCard(title: "Net cash flow", value: money(income - expenses), symbol: "equal", tint: income >= expenses ? .green : .red)
+                    MetricCard(title: "Income", value: money(overview.income), symbol: "arrow.down.left", tint: .green)
+                    MetricCard(title: "Outflow", value: money(overview.outflow), symbol: "arrow.up.right", tint: .red)
+                    MetricCard(title: "Net cash flow", value: money(overview.net), symbol: "equal", tint: overview.net >= 0 ? .green : .red)
                     MetricCard(title: "Investments", value: money(store.rows("investments").reduce(0) { $0 + amount($1["value"]) }), symbol: "chart.line.uptrend.xyaxis", tint: Color.ledgerAccent)
                 }
                 HStack(alignment: .top, spacing: 16) {
-                    GroupBox {
-                        VStack(alignment: .leading, spacing: 12) {
-                            Text("Monthly cash flow").font(.headline)
-                            Chart(chartData) { datum in
-                                BarMark(
-                                    x: .value("Month", datum.month),
-                                    y: .value("Amount", datum.amount)
-                                )
-                                .foregroundStyle(by: .value("Type", datum.type))
-                                .position(by: .value("Type", datum.type))
-                            }
-                            .chartForegroundStyleScale(["Income": Color.green, "Outflow": Color.red])
-                            .frame(height: 236)
-                        }
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                    }
+                    CashFlowCard(points: overview.cashFlow)
                     .frame(height: 324)
-                    GroupBox {
-                        VStack(alignment: .leading, spacing: 12) {
-                            Text("Expense categories").font(.headline)
-                            ForEach(categoryTotals, id: \.name) { item in
-                                HStack {
-                                    Text(item.name)
-                                    Spacer()
-                                    Text(money(item.amount)).monospacedDigit()
-                                }
-                                ProgressView(value: item.total > 0 ? item.amount / item.total : 0)
-                                    .tint(Color.ledgerAccent)
-                            }
-                            if categoryTotals.isEmpty {
-                                Label("No expenses", systemImage: "chart.pie")
-                                    .foregroundStyle(.secondary)
-                                    .frame(maxWidth: .infinity, minHeight: 120)
-                            }
-                        }
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                    }
+                    ExpenseCategoriesCard(totals: overview.categoryTotals)
                     .frame(maxWidth: 310)
                     .frame(height: 324)
                 }
@@ -607,7 +456,7 @@ private struct OverviewView: View {
                             HStack {
                                 VStack(alignment: .leading) {
                                     Text("Monthly activity").font(.headline)
-                                    Text("\(transactions.count) entries · \(monthLabel)")
+                                    Text("\(overview.transactions.count) entries · \(monthLabel)")
                                         .font(.caption).foregroundStyle(.secondary)
                                 }
                                 Spacer()
@@ -615,8 +464,8 @@ private struct OverviewView: View {
                             }
                             ScrollView {
                                 LazyVStack(spacing: 0) {
-                                    ForEach(Array(transactions.enumerated()), id: \.offset) { _, row in
-                                        TransactionRow(record: row)
+                                    ForEach(Array(overview.transactions.enumerated()), id: \.offset) { _, row in
+                                        LedgerEntryRow(record: row)
                                         Divider()
                                     }
                                 }
@@ -626,25 +475,7 @@ private struct OverviewView: View {
                         .frame(maxWidth: .infinity, alignment: .leading)
                     }
                     .frame(height: 350)
-                    GroupBox {
-                        VStack(alignment: .leading, spacing: 12) {
-                            Text("Upcoming EMIs").font(.headline)
-                            ForEach(Array(store.rows("emis").enumerated()), id: \.offset) { _, loan in
-                                HStack {
-                                    VStack(alignment: .leading) {
-                                        Text(string(loan["name"])).font(.subheadline.weight(.semibold))
-                                        Text("Due day \(string(loan["dueDay"]))").font(.caption).foregroundStyle(.secondary)
-                                    }
-                                    Spacer()
-                                    Text(money(amount(loan["emi"]))).font(.subheadline.weight(.semibold))
-                                }
-                            }
-                            if store.rows("emis").isEmpty {
-                                Text("No loans recorded.").foregroundStyle(.secondary)
-                            }
-                        }
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                    }
+                    UpcomingEMIsCard(loans: store.rows("emis"))
                     .frame(maxWidth: 310)
                     .frame(height: 350)
                 }
@@ -655,144 +486,8 @@ private struct OverviewView: View {
         .navigationTitle("Overview")
     }
 
-    private var chartData: [CashFlowPoint] {
-        (0..<6).reversed().flatMap { offset -> [CashFlowPoint] in
-            guard let date = Calendar.current.date(byAdding: .month, value: -offset, to: month) else { return [] }
-            let key = monthKey(dateString(date))
-            let rows = store.rows("transactions").filter { monthKey($0["date"]) == key }
-            let label = date.formatted(.dateTime.month(.abbreviated))
-            let incoming = rows.filter { string($0["type"]) == "income" }.reduce(0) { $0 + amount($1["amount"]) }
-            let outgoing = rows.filter { ["expense", "emi", "refund"].contains(string($0["type"])) }
-                .reduce(0) { $0 + (string($1["type"]) == "refund" ? -amount($1["amount"]) : amount($1["amount"])) }
-            return [CashFlowPoint(month: label, type: "Income", amount: incoming),
-                    CashFlowPoint(month: label, type: "Outflow", amount: max(0, outgoing))]
-        }
-    }
-
-    private var categoryTotals: [CategoryTotal] {
-        let spending = transactions.filter { ["expense", "emi", "refund"].contains(string($0["type"])) }
-        let groups = Dictionary(grouping: spending, by: { string($0["category"]) })
-            .map { key, rows in
-                CategoryTotal(name: key.isEmpty ? "Uncategorised" : key,
-                              amount: rows.reduce(0) { $0 + (string($1["type"]) == "refund" ? -amount($1["amount"]) : amount($1["amount"])) },
-                              total: max(1, expenses))
-            }
-            .filter { $0.amount > 0 }
-            .sorted { $0.amount > $1.amount }
-        return Array(groups.prefix(6))
-    }
-
     private func shiftMonth(_ by: Int) {
         month = Calendar.current.date(byAdding: .month, value: by, to: month) ?? month
-    }
-}
-
-private struct CashFlowPoint: Identifiable {
-    let month: String
-    let type: String
-    let amount: Double
-    var id: String { "\(month)-\(type)" }
-}
-
-private struct CategoryTotal: Identifiable {
-    let name: String
-    let amount: Double
-    let total: Double
-    var id: String { name }
-}
-
-private struct MetricCard: View {
-    let title: String
-    let value: String
-    let symbol: String
-    let tint: Color
-
-    var body: some View {
-        GroupBox {
-            VStack(alignment: .leading, spacing: 12) {
-                HStack {
-                    Spacer()
-                    Image(systemName: symbol).foregroundStyle(tint)
-                }
-                Text(value).font(.title2.bold()).monospacedDigit()
-                    .minimumScaleFactor(0.75).lineLimit(1)
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .frame(minHeight: 57, alignment: .top)
-        } label: {
-            Text(title).foregroundStyle(.secondary)
-        }
-    }
-}
-
-private struct LedgerCardStyle: GroupBoxStyle {
-    func makeBody(configuration: Configuration) -> some View {
-        VStack(alignment: .leading, spacing: 0) {
-            configuration.label
-                .font(.headline)
-                .padding(.horizontal, 22)
-                .padding(.top, 21)
-            configuration.content
-                .padding(.horizontal, 22)
-                .padding(.vertical, 19)
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .frame(maxHeight: .infinity, alignment: .topLeading)
-        .background(Color(nsColor: .windowBackgroundColor))
-        .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
-        .overlay {
-            RoundedRectangle(cornerRadius: 14, style: .continuous)
-                .stroke(Color.secondary.opacity(0.18), lineWidth: 1)
-        }
-        .shadow(color: .black.opacity(0.06), radius: 5, y: 2)
-    }
-}
-
-private struct TransactionRow: View {
-    let record: [String: Any]
-    var body: some View {
-        HStack(spacing: 12) {
-            Image(systemName: icon)
-                .foregroundStyle(tint)
-                .frame(width: 34, height: 34)
-                .background(tint.opacity(0.1), in: RoundedRectangle(cornerRadius: 10))
-            VStack(alignment: .leading, spacing: 3) {
-                Text(string(record["title"])).font(.subheadline.weight(.semibold)).lineLimit(1)
-                Text("\(string(record["category"]).isEmpty ? type : string(record["category"])) · \(dateDisplay(record["date"]))")
-                    .font(.caption).foregroundStyle(.secondary).lineLimit(1)
-            }
-            Spacer(minLength: 8)
-            Text(amountText)
-                .font(.subheadline.weight(.semibold)).monospacedDigit()
-                .foregroundStyle(tint)
-        }
-        .padding(.vertical, 9)
-    }
-
-    private var type: String { string(record["type"]).capitalized }
-    private var tint: Color {
-        switch string(record["type"]) {
-        case "income", "refund": .green
-        case "adjustment": amount(record["amount"]) >= 0 ? .green : .orange
-        default: .red
-        }
-    }
-    private var icon: String {
-        switch string(record["type"]) {
-        case "income": "arrow.down.left"
-        case "transfer": "arrow.left.arrow.right"
-        case "refund": "arrow.uturn.backward"
-        case "investment": "chart.line.uptrend.xyaxis"
-        default: "arrow.up.right"
-        }
-    }
-    private var amountText: String {
-        let value = money(abs(amount(record["amount"])))
-        switch string(record["type"]) {
-        case "income", "refund": return "+\(value)"
-        case "adjustment": return amount(record["amount"]) >= 0 ? "+\(value)" : "−\(value)"
-        default: return "−\(value)"
-        }
     }
 }
 
@@ -1166,20 +861,8 @@ private struct ActivityView: View {
     @State private var confirmDelete = false
     @State private var receiptCapture = false
 
-    private var months: [String] {
-        Array(Set(store.rows("transactions").compactMap { $0["date"] as? String }.map(monthKey)))
-            .sorted(by: >)
-    }
     private var filtered: [[String: Any]] {
-        store.rows("transactions")
-            .filter { typeFilter == "all" || string($0["type"]) == typeFilter }
-            .filter { monthFilter == "all" || monthKey($0["date"]) == monthFilter }
-            .filter { record in
-                query.isEmpty || ["title", "category", "payee", "note"].contains {
-                    string(record[$0]).localizedCaseInsensitiveContains(query)
-                }
-            }
-            .sorted { string($0["date"]) > string($1["date"]) }
+        store.activity(matching: query, type: typeFilter, month: monthFilter)
     }
 
     var body: some View {
@@ -1211,23 +894,23 @@ private struct ActivityView: View {
                     .frame(maxWidth: 320)
                 Picker("Type", selection: $typeFilter) {
                     Text("All types").tag("all")
-                    ForEach(["income", "expense", "emi", "investment", "transfer", "refund", "adjustment"], id: \.self) {
-                        Text($0.capitalized).tag($0)
+                    ForEach(LedgerStore.entryTypes, id: \.self) {
+                        Text(optionLabel($0)).tag($0)
                     }
                 }
                 Picker("Month", selection: $monthFilter) {
                     Text("All dates").tag("all")
-                    ForEach(months, id: \.self) { Text(monthLabel($0)).tag($0) }
+                    ForEach(store.activityMonths, id: \.self) { Text(monthLabel($0)).tag($0) }
                 }
                 Spacer()
-                Text("\(filtered.count) entries").foregroundStyle(.secondary)
+                Text(entryCountLabel(filtered.count)).foregroundStyle(.secondary)
             }
             .padding(.horizontal, 24)
             .padding(.bottom, 14)
             List {
                 ForEach(Array(filtered.prefix(pageLimit).enumerated()), id: \.offset) { _, record in
                     HStack {
-                        TransactionRow(record: record)
+                        LedgerEntryRow(record: record)
                         Button("Edit") {
                             editor = EditorSelection(table: .transactions, record: record)
                         }
@@ -1296,7 +979,7 @@ private struct RecordListView: View {
             HStack {
                 VStack(alignment: .leading, spacing: 4) {
                     Text(title).font(.largeTitle.bold())
-                    Text(description).foregroundStyle(.secondary)
+                    Text(page.description).foregroundStyle(.secondary)
                 }
                 Spacer()
                 if page == .recurring {
@@ -1304,7 +987,7 @@ private struct RecordListView: View {
                         .buttonStyle(.bordered)
                 }
                 Button { editor = EditorSelection(table: table, record: nil) } label: {
-                    Label("Add \(addLabel)", systemImage: "plus")
+                    Label("Add \(page.addLabel)", systemImage: "plus")
                 }
                 .buttonStyle(.borderedProminent)
             }
@@ -1315,7 +998,7 @@ private struct RecordListView: View {
                     .textFieldStyle(.roundedBorder)
                     .frame(maxWidth: 340)
                 Spacer()
-                Text("\(rows.count) items").foregroundStyle(.secondary)
+                Text(itemCountLabel(rows.count)).foregroundStyle(.secondary)
             }
             .padding(.horizontal, 24)
             .padding(.bottom, 12)
@@ -1327,7 +1010,7 @@ private struct RecordListView: View {
                             Text(recordSubtitle(record)).font(.caption).foregroundStyle(.secondary)
                         }
                         Spacer()
-                        Text(recordValue(record)).font(.subheadline.weight(.semibold)).monospacedDigit()
+                        Text(recordValue(record, in: table)).font(.subheadline.weight(.semibold)).monospacedDigit()
                         Button { editor = EditorSelection(table: table, record: record) } label: {
                             Image(systemName: "pencil")
                         }
@@ -1359,53 +1042,6 @@ private struct RecordListView: View {
             Text("Linked records may block deletion. Archive accounts and categories when possible.")
         }
     }
-
-    private var addLabel: String {
-        switch page {
-        case .loans: "loan"
-        case .investments: "investment"
-        case .categories: "category"
-        case .budgets: "budget"
-        case .recurring: "item"
-        default: "account"
-        }
-    }
-
-    private var description: String {
-        switch page {
-        case .accounts: "Balances derive from opening amounts and linked transactions."
-        case .categories: "Manage categories and automatic categorisation rules."
-        case .budgets: "Set monthly limits and review spending."
-        case .recurring: "Manage schedules and post due entries."
-        case .loans: "Track loan balances and EMI payments."
-        case .investments: "Track holdings and value."
-        default: ""
-        }
-    }
-
-    private func recordTitle(_ record: [String: Any]) -> String {
-        switch page {
-        case .investments: return record["title"] as? String ?? record["name"] as? String ?? "Investment"
-        case .budgets:
-            let categoryID = string(record["categoryId"])
-            return categoryID.isEmpty ? "Overall budget · \(string(record["period"]))" : "\(categoryName(categoryID)) · \(string(record["period"]))"
-        default:
-            return ["name", "title", "pattern", "period"].compactMap { record[$0] as? String }.first ?? "Ledger item"
-        }
-    }
-    private func recordSubtitle(_ record: [String: Any]) -> String {
-        let bits = ["type", "category", "frequency", "lender"].compactMap { record[$0] as? String }.filter { !$0.isEmpty }
-        return bits.joined(separator: " · ")
-    }
-    private func recordValue(_ record: [String: Any]) -> String {
-        for key in ["amount", "emi", "value", "balance", "openingBalance"] {
-            if let value = number(record[key]) { return money(value) }
-        }
-        return ""
-    }
-    private func categoryName(_ id: String) -> String {
-        store.rows("categories").first { string($0["id"]) == id }.map { string($0["name"]) } ?? "Category"
-    }
 }
 
 private struct SettingsView: View {
@@ -1415,6 +1051,8 @@ private struct SettingsView: View {
     @State private var snapshotPassphrase = ""
     @State private var editor: EditorSelection?
     @State private var insightsMonth = String(dateString(.now).prefix(7))
+
+    private var budgetProgress: [BudgetProgress] { store.budgetProgress(month: insightsMonth) }
 
     var body: some View {
         ScrollView {
@@ -1466,7 +1104,7 @@ private struct SettingsView: View {
                             HStack {
                                 VStack(alignment: .leading, spacing: 3) {
                                     Text(string(rule["pattern"])).font(.subheadline.weight(.semibold))
-                                    Text("\(string(rule["matchType"])) · \(categoryName(string(rule["categoryId"]))) · priority \(string(rule["priority"]))")
+                                    Text("\(string(rule["matchType"])) · \(store.categoryName(string(rule["categoryId"]))) · priority \(string(rule["priority"]))")
                                         .font(.caption).foregroundStyle(.secondary)
                                 }
                                 Spacer()
@@ -1497,9 +1135,9 @@ private struct SettingsView: View {
                 GroupBox("Budget progress") {
                     VStack(alignment: .leading, spacing: 12) {
                         Picker("Budget month", selection: $insightsMonth) {
-                            ForEach(budgetMonths, id: \.self) { Text(monthLabel($0)).tag($0) }
+                            ForEach(store.budgetMonths, id: \.self) { Text(monthLabel($0)).tag($0) }
                         }
-                        ForEach(budgetProgress, id: \.id) { item in
+                        ForEach(budgetProgress) { item in
                             HStack {
                                 VStack(alignment: .leading, spacing: 4) {
                                     Text(item.name).font(.subheadline.weight(.semibold))
@@ -1521,17 +1159,17 @@ private struct SettingsView: View {
                 }
                 GroupBox("Account balances") {
                     VStack(alignment: .leading, spacing: 10) {
-                        ForEach(Array(accountBalances.enumerated()), id: \.offset) { _, item in
+                        ForEach(store.accountBalances) { item in
                             HStack {
                                 VStack(alignment: .leading, spacing: 3) {
                                     Text(item.name).font(.subheadline.weight(.semibold))
                                     Text(item.type).font(.caption).foregroundStyle(.secondary)
                                 }
                                 Spacer()
-                                Text(money(item.balance)).font(.subheadline.monospacedDigit())
+                                Text(ledgerMoney(item.balance, currencyCode: item.currency)).font(.subheadline.monospacedDigit())
                             }
                         }
-                        if accountBalances.isEmpty {
+                        if store.accountBalances.isEmpty {
                             Text("No accounts recorded.").foregroundStyle(.secondary)
                         }
                     }
@@ -1582,76 +1220,6 @@ private struct SettingsView: View {
             Text(store.profileMismatchPrompt ?? "")
         }
     }
-
-    private func categoryName(_ id: String) -> String {
-        store.rows("categories").first { string($0["id"]) == id }.map { string($0["name"]) } ?? "Missing category"
-    }
-
-    private var budgetMonths: [String] {
-        Array(Set(store.rows("budgets").compactMap { $0["period"] as? String } + [String(dateString(.now).prefix(7))]))
-            .sorted(by: >)
-    }
-
-    private var budgetProgress: [BudgetProgress] {
-        store.rows("budgets")
-            .filter { string($0["period"]) == insightsMonth }
-            .map { budget in
-                let categoryID = string(budget["categoryId"])
-                let category = store.rows("categories").first { string($0["id"]) == categoryID }
-                let spent = store.rows("transactions")
-                    .filter {
-                        monthKey($0["date"]) == insightsMonth &&
-                        ["expense", "emi"].contains(string($0["type"])) &&
-                        (categoryID.isEmpty || string($0["categoryId"]) == categoryID)
-                    }
-                    .reduce(0) { $0 + amount($1["amount"]) }
-                let limit = amount(budget["amount"])
-                return BudgetProgress(
-                    id: string(budget["id"]),
-                    name: category.map { string($0["name"]) } ?? "Overall budget",
-                    spent: spent,
-                    limit: limit,
-                    progress: limit > 0 ? min(1.5, spent / limit) : 0
-                )
-            }
-    }
-
-    private var accountBalances: [AccountBalance] {
-        store.rows("accounts").map { account in
-            let accountID = string(account["id"])
-            var balance = amount(account["openingBalance"])
-            for transaction in store.rows("transactions") where string(transaction["accountId"]) == accountID {
-                let amount = amount(transaction["amount"])
-                switch string(transaction["type"]) {
-                case "income", "refund": balance += amount
-                case "expense", "emi", "investment": balance -= amount
-                case "adjustment": balance += amount
-                case "transfer": balance -= amount
-                default: break
-                }
-            }
-            for transaction in store.rows("transactions") where
-                string(transaction["type"]) == "transfer" && string(transaction["transferToAccountId"]) == accountID {
-                balance += amount(transaction["amount"])
-            }
-            return AccountBalance(name: string(account["name"]), type: string(account["type"]), balance: balance)
-        }
-    }
-}
-
-private struct BudgetProgress: Identifiable {
-    let id: String
-    let name: String
-    let spent: Double
-    let limit: Double
-    let progress: Double
-}
-
-private struct AccountBalance {
-    let name: String
-    let type: String
-    let balance: Double
-    var record: [String: Any] = [:]
 }
 
 private struct HealthCard: View {
@@ -1670,604 +1238,4 @@ private struct HealthCard: View {
     }
 }
 
-private struct EditorSelection: Identifiable {
-    let id = UUID()
-    let table: LedgerTable
-    let record: [String: Any]?
-}
-
-private enum NativeFieldKind {
-    case text, amount, date, choice, toggle, tags, integer, decimal
-}
-
-private struct NativeChoice: Identifiable {
-    let id: String
-    let title: String
-}
-
-private struct NativeField: Identifiable {
-    let id: String
-    let title: String
-    let kind: NativeFieldKind
-    var choices: [NativeChoice] = []
-    var required = false
-}
-
-private struct NativeRecordEditor: View {
-    @EnvironmentObject private var store: LedgerStore
-    @Environment(\.dismiss) private var dismiss
-    let selection: EditorSelection
-    @State private var values: [String: String]
-    @State private var validationError: String?
-
-    init(selection: EditorSelection, store: LedgerStore) {
-        self.selection = selection
-        _values = State(initialValue: Self.initialValues(selection, store: store))
-    }
-
-    var body: some View {
-        VStack(spacing: 0) {
-            HStack {
-                Text(selection.record == nil ? "Add \(tableLabel)" : "Edit \(tableLabel)")
-                    .font(.title2.bold())
-                Spacer()
-                Button("Cancel") { dismiss() }
-                    .keyboardShortcut(.cancelAction)
-                Button("Save") { Task { await saveRecord() } }
-                    .buttonStyle(.borderedProminent)
-                    .keyboardShortcut(.defaultAction)
-            }
-            .padding()
-            Divider()
-            Form {
-                ForEach(fields) { field in
-                    fieldView(field)
-                }
-                if let validationError {
-                    Text(validationError).foregroundStyle(.red)
-                }
-            }
-            .formStyle(.grouped)
-        }
-        .frame(minWidth: 480, minHeight: 520)
-    }
-
-    private var tableLabel: String {
-        switch selection.table {
-        case .transactions: values["type"]?.capitalized ?? "entry"
-        case .emis: "loan"
-        case .categoryRules: "rule"
-        default: selection.table.rawValue.dropLast().capitalized
-        }
-    }
-
-    private var fields: [NativeField] {
-        switch selection.table {
-        case .transactions: transactionFields
-        case .accounts: [
-            NativeField(id: "name", title: "Account name", kind: .text, required: true),
-            NativeField(id: "type", title: "Account type", kind: .choice, choices: choices(["cash", "savings", "current", "credit-card", "wallet", "investment", "loan", "custom"])),
-            NativeField(id: "currency", title: "Currency code", kind: .text, required: true),
-            NativeField(id: "openingBalance", title: "Opening balance", kind: .amount, required: true),
-            NativeField(id: "openingDate", title: "Opening date", kind: .date, required: true),
-            NativeField(id: "includeInNetWorth", title: "Include in net worth", kind: .toggle),
-            NativeField(id: "archived", title: "Archived", kind: .toggle),
-        ]
-        case .categories: [
-            NativeField(id: "name", title: "Category name", kind: .text, required: true),
-            NativeField(id: "type", title: "Category type", kind: .choice, choices: choices(["expense", "income", "investment"])),
-            NativeField(id: "archived", title: "Archived", kind: .toggle),
-        ]
-        case .categoryRules: [
-            NativeField(id: "pattern", title: "Match pattern", kind: .text, required: true),
-            NativeField(id: "matchType", title: "Match type", kind: .choice, choices: choices(["contains", "startsWith", "regex"])),
-            NativeField(id: "categoryId", title: "Category", kind: .choice, choices: categoryChoices(type: nil)),
-            NativeField(id: "priority", title: "Priority", kind: .integer),
-            NativeField(id: "enabled", title: "Enabled", kind: .toggle),
-        ]
-        case .budgets: [
-            NativeField(id: "period", title: "Month (YYYY-MM)", kind: .text, required: true),
-            NativeField(id: "categoryId", title: "Category", kind: .choice, choices: [NativeChoice(id: "", title: "Overall budget")] + categoryChoices(type: "expense")),
-            NativeField(id: "amount", title: "Budget amount", kind: .amount, required: true),
-            NativeField(id: "rollover", title: "Rollover unused", kind: .toggle),
-            NativeField(id: "alertThresholds", title: "Alert thresholds (comma-separated)", kind: .tags),
-        ]
-        case .emis: [
-            NativeField(id: "name", title: "Loan name", kind: .text, required: true),
-            NativeField(id: "lender", title: "Lender", kind: .text),
-            NativeField(id: "emi", title: "Monthly EMI", kind: .amount, required: true),
-            NativeField(id: "balance", title: "Outstanding balance", kind: .amount, required: true),
-            NativeField(id: "dueDay", title: "Due day", kind: .integer),
-            NativeField(id: "rate", title: "Annual interest rate (%)", kind: .decimal),
-            NativeField(id: "original", title: "Original amount", kind: .amount),
-            NativeField(id: "tenureMonths", title: "Tenure (months)", kind: .integer),
-            NativeField(id: "accountId", title: "Payment account", kind: .choice, choices: accountChoices),
-        ]
-        case .investments: [
-            NativeField(id: "title", title: "Investment name", kind: .text, required: true),
-            NativeField(id: "category", title: "Asset type", kind: .choice, choices: choices(["Index fund", "Stocks", "Mutual fund", "Retirement", "Fixed income", "Cash", "Other"])),
-            NativeField(id: "units", title: "Units", kind: .decimal),
-            NativeField(id: "cost", title: "Amount invested", kind: .amount, required: true),
-            NativeField(id: "value", title: "Current value", kind: .amount, required: true),
-            NativeField(id: "date", title: "Purchase/update date", kind: .date, required: true),
-            NativeField(id: "note", title: "Note", kind: .text),
-            NativeField(id: "accountId", title: "Funding account", kind: .choice, choices: accountChoices),
-        ]
-        case .recurring: [
-            NativeField(id: "title", title: "Description", kind: .text, required: true),
-            NativeField(id: "type", title: "Entry type", kind: .choice, choices: choices(["expense", "income", "emi", "investment"])),
-            NativeField(id: "amount", title: "Amount", kind: .amount, required: true),
-            NativeField(id: "categoryId", title: "Category", kind: .choice, choices: categoryChoices(type: recurringCategoryType)),
-            NativeField(id: "accountId", title: "Account", kind: .choice, choices: accountChoices),
-            NativeField(id: "frequency", title: "Frequency", kind: .choice, choices: choices(["weekly", "monthly", "yearly"])),
-            NativeField(id: "interval", title: "Repeat interval", kind: .integer),
-            NativeField(id: "dueDay", title: "Due day of month", kind: .integer),
-            NativeField(id: "startDate", title: "Start date", kind: .date, required: true),
-            NativeField(id: "endDate", title: "End date", kind: .date),
-            NativeField(id: "enabled", title: "Enabled", kind: .toggle),
-            NativeField(id: "note", title: "Note", kind: .text),
-        ]
-        }
-    }
-
-    private var transactionFields: [NativeField] {
-        let type = values["type"] ?? "expense"
-        let categoryType = type == "income" ? "income" : (type == "investment" ? "investment" : "expense")
-        var result = [
-            NativeField(id: "type", title: "Entry type", kind: .choice, choices: choices(["expense", "income", "emi", "investment", "transfer", "refund", "adjustment"])),
-            NativeField(id: "title", title: "Description", kind: .text, required: true),
-            NativeField(id: "amount", title: "Amount", kind: .amount, required: true),
-        ]
-        if !["transfer", "adjustment"].contains(type) {
-            result.append(NativeField(id: "categoryId", title: "Category", kind: .choice, choices: categoryChoices(type: categoryType)))
-        }
-        result.append(NativeField(id: "date", title: "Date", kind: .date, required: true))
-        result.append(NativeField(id: "accountId", title: "Account", kind: .choice, choices: accountChoices))
-        if type == "transfer" {
-            result.append(NativeField(id: "transferToAccountId", title: "To account", kind: .choice, choices: accountChoices.filter { $0.id != values["accountId"] }))
-        }
-        if type == "refund" {
-            result.append(NativeField(id: "relatedTransactionId", title: "Original expense", kind: .choice, choices: refundChoices))
-        }
-        if type == "emi" {
-            result.append(NativeField(id: "loanId", title: "Loan", kind: .choice, choices: loanChoices))
-            result += [
-                NativeField(id: "principalAmount", title: "Principal portion", kind: .amount),
-                NativeField(id: "interestAmount", title: "Interest portion", kind: .amount),
-            ]
-        }
-        result += [
-            NativeField(id: "payee", title: "Payee / merchant", kind: .text),
-            NativeField(id: "paymentMethod", title: "Payment method", kind: .choice, choices: choices(["", "Cash", "Card", "UPI", "Bank transfer", "Cheque", "Other"])),
-            NativeField(id: "tags", title: "Tags (comma-separated)", kind: .tags),
-            NativeField(id: "time", title: "Time (HH:mm)", kind: .text),
-            NativeField(id: "note", title: "Note", kind: .text),
-        ]
-        return result
-    }
-
-    private var recurringCategoryType: String? {
-        switch values["type"] {
-        case "income": "income"
-        case "investment": "investment"
-        default: "expense"
-        }
-    }
-    private var accountChoices: [NativeChoice] {
-        store.rows("accounts")
-            .filter { !bool($0["archived"]) }
-            .map { NativeChoice(id: string($0["id"]), title: "\(string($0["name"])) · \(string($0["currency"]))") }
-    }
-    private var refundChoices: [NativeChoice] {
-        store.rows("transactions")
-            .filter { ["expense", "emi"].contains(string($0["type"])) }
-            .map { NativeChoice(id: string($0["id"]), title: "\(string($0["title"])) · \(money(amount($0["amount"])))") }
-    }
-    private var loanChoices: [NativeChoice] {
-        store.rows("emis").map { NativeChoice(id: string($0["id"]), title: string($0["name"])) }
-    }
-
-    private func categoryChoices(type: String?) -> [NativeChoice] {
-        store.rows("categories")
-            .filter { !bool($0["archived"]) && (type == nil || string($0["type"]) == type) }
-            .map { NativeChoice(id: string($0["id"]), title: string($0["name"])) }
-    }
-    private func choices(_ values: [String]) -> [NativeChoice] {
-        values.map { NativeChoice(id: $0, title: $0.isEmpty ? "Not set" : $0.capitalized) }
-    }
-
-    @ViewBuilder
-    private func fieldView(_ field: NativeField) -> some View {
-        switch field.kind {
-        case .choice:
-            Picker(field.title, selection: binding(field.id)) {
-                ForEach(field.choices) { choice in Text(choice.title).tag(choice.id) }
-            }
-        case .toggle:
-            Toggle(field.title, isOn: Binding(
-                get: { values[field.id] == "true" },
-                set: { values[field.id] = $0 ? "true" : "false" }
-            ))
-        case .date:
-            DatePicker(field.title, selection: dateBinding(field.id), displayedComponents: .date)
-        case .amount, .decimal, .integer:
-            TextField(field.title, text: binding(field.id))
-                .noAutocapitalization()
-                .monospacedDigit()
-        case .tags, .text:
-            TextField(field.title, text: binding(field.id))
-                .noAutocapitalization()
-        }
-    }
-
-    private func binding(_ key: String) -> Binding<String> {
-        Binding(get: { values[key] ?? "" }, set: { values[key] = $0 })
-    }
-
-    private func dateBinding(_ key: String) -> Binding<Date> {
-        Binding(
-            get: { isoDate(values[key] ?? "") ?? .now },
-            set: { values[key] = dateString($0) }
-        )
-    }
-
-    private func saveRecord() async {
-        guard fields.filter(\.required).allSatisfy({ !(values[$0.id] ?? "").trimmingCharacters(in: .whitespaces).isEmpty }) else {
-            validationError = "Fill all required fields."
-            return
-        }
-        var record = selection.record ?? [:]
-        if record["id"] == nil { record["id"] = UUID().uuidString.lowercased() }
-        for field in fields {
-            let text = values[field.id] ?? ""
-            switch field.kind {
-            case .toggle: record[field.id] = text == "true"
-            case .amount:
-                let cleaned = text.replacingOccurrences(of: ",", with: "")
-                    .trimmingCharacters(in: .whitespacesAndNewlines)
-                if cleaned.isEmpty {
-                    record[field.id] = 0
-                } else if let decimal = ledgerParseDecimal(cleaned) {
-                    record[field.id] = NSDecimalNumber(decimal: decimal)
-                } else {
-                    // Let validation report the exact invalid/more-than-2dp value.
-                    record[field.id] = cleaned
-                }
-            case .decimal:
-                let cleaned = text.replacingOccurrences(of: ",", with: "")
-                    .trimmingCharacters(in: .whitespacesAndNewlines)
-                if cleaned.isEmpty {
-                    record[field.id] = 0
-                } else if let decimal = Decimal(string: cleaned, locale: Locale(identifier: "en_US_POSIX")) {
-                    record[field.id] = NSDecimalNumber(decimal: decimal)
-                } else {
-                    record[field.id] = cleaned
-                }
-            case .integer: record[field.id] = Int(text.trimmingCharacters(in: .whitespacesAndNewlines)) ?? 0
-            case .tags:
-                if field.id == "alertThresholds" {
-                    record[field.id] = text.split(separator: ",").compactMap { Int($0.trimmingCharacters(in: .whitespaces)) }
-                } else {
-                    record[field.id] = text.split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }
-                }
-            case .date, .text, .choice:
-            record[field.id] = text.isEmpty ? NSNull() : text
-            }
-        }
-        switch selection.table {
-        case .accounts:
-            record["openingDate"] = values["openingDate"] ?? dateString(.now)
-        case .transactions:
-            record["date"] = values["date"] ?? dateString(.now)
-        case .investments:
-            record["date"] = values["date"] ?? dateString(.now)
-        case .recurring:
-            record["startDate"] = values["startDate"] ?? dateString(.now)
-            record["endDate"] = dateStringValue(values["endDate"])
-        case .categories, .categoryRules, .budgets, .emis:
-            break
-        }
-        if selection.table == .budgets, (values["categoryId"] ?? "").isEmpty {
-            record["categoryId"] = NSNull()
-        }
-        if selection.table == .transactions {
-            record["date"] = values["date"] ?? dateString(.now)
-            let account = store.rows("accounts").first { ($0["id"] as? String) == values["accountId"] }
-            record["currency"] = account?["currency"] ?? "INR"
-            let category = store.rows("categories").first { ($0["id"] as? String) == values["categoryId"] }
-            record["category"] = category?["name"] ?? (values["type"] == "adjustment" ? "Adjustment" : "")
-            record["categoryId"] = values["categoryId"].flatMap { $0.isEmpty ? nil : $0 } ?? NSNull()
-            record["tags"] = (values["tags"] ?? "").split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }
-            record["paymentMethod"] = values["paymentMethod"] == "Not set" ? "" : values["paymentMethod"] ?? ""
-            record["accountId"] = values["accountId"].flatMap { $0.isEmpty ? nil : $0 } ?? NSNull()
-            let type = values["type"] ?? "expense"
-            record["transferToAccountId"] = type == "transfer"
-                ? values["transferToAccountId"].flatMap { $0.isEmpty ? nil : $0 } ?? NSNull()
-                : NSNull()
-            record["relatedTransactionId"] = type == "refund"
-                ? values["relatedTransactionId"].flatMap { $0.isEmpty ? nil : $0 } ?? NSNull()
-                : NSNull()
-            record["loanId"] = type == "emi"
-                ? values["loanId"].flatMap { $0.isEmpty ? nil : $0 } ?? NSNull()
-                : NSNull()
-            if type != "emi" {
-                record["principalAmount"] = NSNull()
-                record["interestAmount"] = NSNull()
-            }
-            if type != "expense" {
-                record["transferId"] = NSNull()
-            }
-            if type == "adjustment" {
-                let rawAmount = (record["amount"] as? NSNumber)?.decimalValue
-                    ?? LedgerStateValidator.decimalFromAny(record["amount"])
-                    ?? 0
-                let magnitude = rawAmount < 0 ? -rawAmount : rawAmount
-                let isNegative = (values["amount"] ?? "")
-                    .trimmingCharacters(in: .whitespacesAndNewlines).hasPrefix("-")
-                record["amount"] = NSDecimalNumber(decimal: isNegative ? -magnitude : magnitude)
-                record["category"] = "Adjustment"
-                record["categoryId"] = NSNull()
-            }
-            record["source"] = record["source"] ?? "manual"
-            record["createdAt"] = record["createdAt"] ?? LedgerDate.timestampString(from: .now)
-            record["updatedAt"] = LedgerDate.timestampString(from: .now)
-        }
-        if selection.table == .investments {
-            record["name"] = values["title"] ?? ""
-            record["kind"] = values["category"] ?? "Other"
-            record["type"] = "investment"
-            record["amount"] = record["cost"] ?? NSDecimalNumber(value: 0)
-            record["updated"] = values["date"] ?? dateString(.now)
-            record["accountId"] = values["accountId"].flatMap { $0.isEmpty ? nil : $0 } ?? NSNull()
-        }
-        if selection.table == .recurring {
-            record["interval"] = Int(values["interval"] ?? "1") ?? 1
-            record["dueDay"] = Int(values["dueDay"] ?? "1") ?? 1
-            record["enabled"] = values["enabled"] == "true"
-            record["lastPostedDate"] = selection.record?["lastPostedDate"] ?? NSNull()
-            record["accountId"] = values["accountId"].flatMap { $0.isEmpty ? nil : $0 } ?? NSNull()
-            record["categoryId"] = values["categoryId"].flatMap { $0.isEmpty ? nil : $0 } ?? NSNull()
-        }
-        if selection.table == .accounts, record["sortOrder"] == nil {
-            record["sortOrder"] = store.rows("accounts").count
-        }
-        if selection.table == .categories, record["sortOrder"] == nil {
-            record["sortOrder"] = store.rows("categories").count
-        }
-        if selection.table == .accounts {
-            let cleaned = (values["openingBalance"] ?? "")
-                .replacingOccurrences(of: ",", with: "")
-                .trimmingCharacters(in: .whitespacesAndNewlines)
-            if cleaned.isEmpty {
-                record["openingBalance"] = 0
-            } else if let decimal = ledgerParseDecimal(cleaned) {
-                record["openingBalance"] = NSDecimalNumber(decimal: decimal)
-            } else {
-                record["openingBalance"] = cleaned
-            }
-            record["includeInNetWorth"] = values["includeInNetWorth"] == "true"
-            record["archived"] = values["archived"] == "true"
-        }
-        if selection.table == .categories {
-            record["archived"] = values["archived"] == "true"
-        }
-        if selection.table == .categoryRules {
-            record["priority"] = Int(values["priority"] ?? "0") ?? 0
-            record["enabled"] = values["enabled"] == "true"
-        }
-        if selection.table == .budgets {
-            record["rollover"] = values["rollover"] == "true"
-            record["alertThresholds"] = (values["alertThresholds"] ?? "")
-                .split(separator: ",")
-                .compactMap { Int($0.trimmingCharacters(in: .whitespaces)) }
-        }
-        if selection.table == .emis {
-            record["dueDay"] = Int(values["dueDay"] ?? "1") ?? 1
-            record["tenureMonths"] = Int(values["tenureMonths"] ?? "0") ?? 0
-            record["accountId"] = values["accountId"].flatMap { $0.isEmpty ? nil : $0 } ?? NSNull()
-        }
-        if selection.record == nil {
-            await store.upsert(selection.table, record: record)
-        } else {
-            await store.update(selection.table, id: string(selection.record?["id"]), record: record)
-        }
-        if store.errorMessage == nil { dismiss() }
-    }
-
-    private static func initialValues(_ selection: EditorSelection, store: LedgerStore) -> [String: String] {
-        let record = selection.record ?? [:]
-        func value(_ key: String, _ fallback: String = "") -> String {
-            guard let raw = record[key], !(raw is NSNull) else { return fallback }
-            if let bool = raw as? Bool { return bool ? "true" : "false" }
-            if let date = raw as? Date { return dateString(date) }
-            return String(describing: raw)
-        }
-        switch selection.table {
-        case .transactions:
-            let type = value("type", "expense")
-            let categoryType = type == "income" ? "income" : (type == "investment" ? "investment" : "expense")
-            let defaultCategory = store.rows("categories").first {
-                !bool($0["archived"]) && string($0["type"]) == categoryType
-            }.map { string($0["id"]) } ?? ""
-            let defaultAccount = store.rows("accounts").first { !bool($0["archived"]) }.map { string($0["id"]) } ?? ""
-            let tagValue = (record["tags"] as? [String])?.joined(separator: ", ") ?? value("tags")
-            return [
-                "type": type, "title": value("title"), "amount": value("amount"),
-                "categoryId": value("categoryId", defaultCategory), "date": value("date", dateString(.now)),
-                "accountId": value("accountId", defaultAccount),
-                "transferToAccountId": value("transferToAccountId"),
-                "relatedTransactionId": value("relatedTransactionId"), "loanId": value("loanId"),
-                "principalAmount": value("principalAmount"), "interestAmount": value("interestAmount"),
-                "payee": value("payee"), "paymentMethod": value("paymentMethod"),
-                "tags": tagValue, "time": value("time"), "note": value("note"),
-            ]
-        case .accounts:
-            return ["name": value("name"), "type": value("type", "savings"), "currency": value("currency", "INR"),
-                    "openingBalance": value("openingBalance", "0"), "openingDate": value("openingDate", dateString(.now)),
-                    "includeInNetWorth": value("includeInNetWorth", "true"), "archived": value("archived", "false")]
-        case .categories:
-            return ["name": value("name"), "type": value("type", "expense"), "archived": value("archived", "false")]
-        case .categoryRules:
-            let defaultCategory = store.rows("categories").first { !bool($0["archived"]) }.map { string($0["id"]) } ?? ""
-            return ["pattern": value("pattern"), "matchType": value("matchType", "contains"),
-                    "categoryId": value("categoryId", defaultCategory),
-                    "priority": value("priority", "0"), "enabled": value("enabled", "true")]
-        case .budgets:
-            let period = String(dateString(.now).prefix(7))
-            let thresholds = (record["alertThresholds"] as? [Int])?.map(String.init).joined(separator: ",") ?? "50,80,100"
-            return ["period": value("period", period), "categoryId": value("categoryId", ""),
-                    "amount": value("amount"), "rollover": value("rollover", "false"),
-                    "alertThresholds": value("alertThresholds", thresholds)]
-        case .emis:
-            let defaultAccount = store.rows("accounts").first { !bool($0["archived"]) }.map { string($0["id"]) } ?? ""
-            return ["name": value("name"), "lender": value("lender"), "emi": value("emi"),
-                    "balance": value("balance"), "dueDay": value("dueDay", "1"), "rate": value("rate", "0"),
-                    "original": value("original", "0"), "tenureMonths": value("tenureMonths", "0"),
-                    "accountId": value("accountId", defaultAccount)]
-        case .investments:
-            let defaultAccount = store.rows("accounts").first { !bool($0["archived"]) }.map { string($0["id"]) } ?? ""
-            return ["title": value("title", value("name")), "category": value("category", value("kind", "Index fund")),
-                    "units": value("units", "1"), "cost": value("cost"), "value": value("value"),
-                    "date": value("date", dateString(.now)), "note": value("note"),
-                    "accountId": value("accountId", defaultAccount)]
-        case .recurring:
-            let defaultCategory = store.rows("categories").first { !bool($0["archived"]) && string($0["type"]) == "expense" }.map { string($0["id"]) } ?? ""
-            let defaultAccount = store.rows("accounts").first { !bool($0["archived"]) }.map { string($0["id"]) } ?? ""
-            return ["title": value("title"), "type": value("type", "expense"), "amount": value("amount"),
-                    "categoryId": value("categoryId", defaultCategory),
-                    "accountId": value("accountId", defaultAccount),
-                    "frequency": value("frequency", "monthly"), "interval": value("interval", "1"),
-                    "dueDay": value("dueDay", "1"), "startDate": value("startDate", dateString(.now)),
-                    "endDate": value("endDate"), "lastPostedDate": value("lastPostedDate"),
-                    "enabled": value("enabled", "true"), "note": value("note")]
-        }
-    }
-}
-
-extension LedgerStore {
-    func postDueRecurring() async {
-        let today = dateString(.now)
-        // Include tombstones: a deleted recurring entry must not be posted again.
-        var knownIDs = Set((tables["transactions"] ?? []).map { string($0["id"]) })
-        var newTransactions: [[String: Any]] = []
-        var recurring = rows("recurring")
-        for index in recurring.indices where bool(recurring[index]["enabled"]) {
-            let item = recurring[index]
-            let itemID = string(item["id"])
-            let start = string(item["startDate"])
-            guard !start.isEmpty else { continue }
-            let frequency = string(item["frequency"])
-            let interval = max(1, Int(number(item["interval"]) ?? 1))
-            var due = string(item["lastPostedDate"]).isEmpty ? start : nextDate(
-                string(item["lastPostedDate"]), frequency: frequency, interval: interval,
-                dueDay: Int(number(item["dueDay"]) ?? 1)
-            )
-            var count = 0
-            while due <= today && count < 120 {
-                if let endDate = item["endDate"] as? String, !endDate.isEmpty, due > endDate { break }
-                let generatedID = "rec-\(itemID)-\(due)"
-                if !knownIDs.contains(generatedID),
-                   let account = rows("accounts").first(where: { string($0["id"]) == string(item["accountId"]) }),
-                   let category = rows("categories").first(where: { string($0["id"]) == string(item["categoryId"]) }) {
-                    knownIDs.insert(generatedID)
-                    newTransactions.append([
-                        "id": generatedID, "type": item["type"] ?? "expense", "title": item["title"] ?? "",
-                        "category": category["name"] ?? "", "categoryId": item["categoryId"] ?? NSNull(),
-                        "amount": item["amount"] ?? 0, "date": due, "note": item["note"] ?? "",
-                        "accountId": item["accountId"] ?? "", "currency": account["currency"] ?? "INR",
-                        "loanId": NSNull(), "transferToAccountId": NSNull(), "transferId": NSNull(),
-                        "relatedTransactionId": NSNull(), "subcategory": "", "payee": "", "tags": [String](),
-                        "paymentMethod": "", "attachment": NSNull(), "time": "", "timezone": TimeZone.current.identifier,
-                        "createdAt": LedgerDate.timestampString(from: .now), "updatedAt": LedgerDate.timestampString(from: .now),
-                        "source": "recurring", "deletedAt": NSNull(), "principalAmount": NSNull(), "interestAmount": NSNull(),
-                    ])
-                }
-                recurring[index]["lastPostedDate"] = due
-                due = nextDate(due, frequency: frequency, interval: interval, dueDay: Int(number(item["dueDay"]) ?? 1))
-                count += 1
-            }
-        }
-        guard !newTransactions.isEmpty else {
-            errorMessage = "No recurring entries are due."
-            return
-        }
-        await saveRecurringPost(newTransactions: newTransactions, recurring: recurring)
-    }
-}
-
-private func nextDate(_ value: String, frequency: String, interval: Int, dueDay: Int) -> String {
-    guard let date = isoDate(value) else { return value }
-    var calendar = Calendar(identifier: .gregorian)
-    calendar.timeZone = .current
-    let component: Calendar.Component = frequency == "weekly" ? .day : (frequency == "yearly" ? .year : .month)
-    let amount = frequency == "weekly" ? interval * 7 : interval
-    guard let shifted = calendar.date(byAdding: component, value: amount, to: date) else { return value }
-    if frequency == "monthly", let range = calendar.range(of: .day, in: .month, for: shifted) {
-        var components = calendar.dateComponents([.year, .month], from: shifted)
-        components.day = min(max(1, dueDay), range.count)
-        return dateString(calendar.date(from: components) ?? shifted)
-    }
-    return dateString(shifted)
-}
-
-private func isoDate(_ value: String) -> Date? {
-    let formatter = DateFormatter()
-    formatter.calendar = Calendar(identifier: .gregorian)
-    formatter.timeZone = .current
-    formatter.dateFormat = "yyyy-MM-dd"
-    return formatter.date(from: value)
-}
-
-private func dateString(_ date: Date) -> String {
-    let formatter = DateFormatter()
-    formatter.calendar = Calendar(identifier: .gregorian)
-    formatter.timeZone = .current
-    formatter.dateFormat = "yyyy-MM-dd"
-    return formatter.string(from: date)
-}
-
-private func dateStringValue(_ value: String?) -> Any {
-    guard let value, !value.isEmpty else { return NSNull() }
-    return value
-}
-
-private func dateDisplay(_ value: Any?) -> String {
-    guard let value = value as? String, let date = isoDate(value) else { return "—" }
-    return date.formatted(.dateTime.month(.abbreviated).day().year())
-}
-
-private func monthKey(_ value: Any?) -> String {
-    String((value as? String ?? "").prefix(7))
-}
-
-private func monthLabel(_ value: String) -> String {
-    guard let date = isoDate(value + "-01") else { return value }
-    return date.formatted(.dateTime.month(.abbreviated).year())
-}
-
-private func string(_ value: Any?) -> String {
-    guard let value, !(value is NSNull) else { return "" }
-    if let bool = value as? Bool { return bool ? "true" : "false" }
-    return String(describing: value)
-}
-
-private func bool(_ value: Any?) -> Bool {
-    if let value = value as? Bool { return value }
-    if let value = value as? NSNumber { return value.boolValue }
-    return false
-}
-
-private func amount(_ value: Any?) -> Double {
-    number(value) ?? 0
-}
-
-private func money(_ value: Double) -> String {
-    let formatter = NumberFormatter()
-    formatter.numberStyle = .currency
-    formatter.locale = Locale(identifier: "en_IN")
-    formatter.currencyCode = "INR"
-    formatter.minimumFractionDigits = 2
-    formatter.maximumFractionDigits = 2
-    return formatter.string(from: NSNumber(value: value)) ?? "₹0.00"
-}
 #endif

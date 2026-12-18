@@ -5,6 +5,7 @@ import SwiftData
 struct LedgerNativeiOSApp: App {
     @Environment(\.scenePhase) private var scenePhase
     @StateObject private var auth: AuthManager
+    @StateObject private var store: LedgerStore
     @State private var container: ModelContainer?
     @State private var startupError: String?
 
@@ -12,6 +13,9 @@ struct LedgerNativeiOSApp: App {
         let container = try? LedgerModelContainer.makeModelContainer()
         let auth = AuthManager()
         auth.modelContext = container?.mainContext
+        let store = LedgerStore()
+        store.configure(modelContext: container?.mainContext, auth: auth)
+        _store = StateObject(wrappedValue: store)
         _auth = StateObject(wrappedValue: auth)
         _container = State(initialValue: container)
         if let container {
@@ -34,6 +38,7 @@ struct LedgerNativeiOSApp: App {
                         let newContainer = try? LedgerModelContainer.makeModelContainer()
                         container = newContainer
                         auth.modelContext = newContainer?.mainContext
+                        store.configure(modelContext: newContainer?.mainContext, auth: auth)
                         if let newContainer {
                             do {
                                 try LedgerDataService.migrateLocalDataIfNeeded(in: newContainer.mainContext)
@@ -45,6 +50,7 @@ struct LedgerNativeiOSApp: App {
                 }
             }
             .environmentObject(auth)
+            .environmentObject(store)
             .tint(.accentColor)
             .alert("Could Not Prepare Local Data", isPresented: Binding(
                 get: { startupError != nil },
@@ -65,7 +71,7 @@ struct LedgerNativeiOSApp: App {
     @ViewBuilder
     private var rootContent: some View {
         if auth.isSignedIn {
-            iOSDashboardView()
+            iOSLedgerView()
         } else {
             AuthView()
         }

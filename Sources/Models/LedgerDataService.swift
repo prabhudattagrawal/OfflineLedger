@@ -137,14 +137,7 @@ enum LedgerDataService {
         return result.counts
     }
 
-    // MARK: - Validated inserts (iOS entry forms)
-
-    /// Saves a new account only if it passes the ledger validation that
-    /// snapshot export applies, so one bad row cannot block later exports.
-    static func insertValidated(_ account: AccountModel, into context: ModelContext) throws {
-        _ = try LedgerStateValidator.normalizeRecord(table: "accounts", source: accountRow(account))
-        try insertAndSave(account, into: context)
-    }
+    // MARK: - Validated insert (iPhone receipts)
 
     /// Saves a new transaction only if it passes ledger validation. Only the
     /// new row and the records it references are checked, so an unrelated
@@ -159,11 +152,7 @@ enum LedgerDataService {
         }
         state["transactions"] = [transactionRow(transaction, categoryNames: [:])]
         _ = try LedgerStateValidator.normalizeState(state)
-        try insertAndSave(transaction, into: context)
-    }
-
-    private static func insertAndSave<M: PersistentModel>(_ model: M, into context: ModelContext) throws {
-        context.insert(model)
+        context.insert(transaction)
         do {
             try context.save()
         } catch {

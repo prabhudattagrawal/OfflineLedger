@@ -205,9 +205,13 @@ private func migratedInvestments<M: PersistentModel>(
     if !sql.isEmpty {
         var database: OpaquePointer?
         defer { sqlite3_close(database) }
+        // SwiftData may still be closing the old store in the background.
         guard sqlite3_open(url.path, &database) == SQLITE_OK,
+              sqlite3_busy_timeout(database, 10_000) == SQLITE_OK,
               sqlite3_exec(database, sql, nil, nil, nil) == SQLITE_OK else {
-            throw LedgerStateError.message("Could not prepare the old store.")
+            throw LedgerStateError.message(
+                "Could not prepare the old store: \(String(cString: sqlite3_errmsg(database)))"
+            )
         }
     }
     let schema = LedgerModelContainer.schema
@@ -1207,11 +1211,6 @@ struct StorageSnapshotTests {
             checkThrows("iPhone entry rejects an unknown category") {
                 try LedgerDataService.insertValidated(phoneEntry("bad3", category: "nope"), into: context)
             }
-            checkThrows("iPhone account rejects an over-long name") {
-                try LedgerDataService.insertValidated(AccountModel(
-                    id: "bad4", name: String(repeating: "x", count: 2001), type: "cash", currency: "INR",
-                    openingBalance: 0, openingDate: .now, profileID: alice.id), into: context)
-            }
             try LedgerDataService.insertValidated(
                 phoneEntry("last-day", date: LedgerDate.supportedRange.upperBound), into: context)
             await store.load()
@@ -1259,6 +1258,111 @@ struct StorageSnapshotTests {
         } catch {
             failures += 1
             print("FAIL: review regression test threw \(error)")
+        }
+
+        // MARK: Shared Mac/iPhone screen calculations
+
+        do {
+            let container = try LedgerModelContainer.makeInMemoryContainer()
+            let auth = AuthManager()
+            auth.modelContext = container.mainContext
+            let profile = try await auth.createProfile(fullName: "Screens", username: "screens", password: "")
+            let store = LedgerStore()
+            store.configure(modelContext: container.mainContext, auth: auth)
+            await store.startup()
+            let food = "default-food-dining"
+            let groceries = "default-groceries"
+
+            await store.upsert(.accounts, record: accountRow(id: "a1", name: "Cash", openingBalance: 1000))
+            await store.upsert(.accounts, record: accountRow(id: "a2", name: "Savings", type: "savings", openingBalance: 0))
+            let entries: [[String: Any]] = [
+                transactionRow(id: "in1", type: "income", title: "Pay", amount: 500, date: "2026-12-05",
+                               accountId: "a1", categoryId: "default-salary"),
+                transactionRow(id: "ex1", title: "Dinner", amount: 200, date: "2026-12-06",
+                               accountId: "a1", categoryId: food),
+                transactionRow(id: "ex2", title: "Veg", amount: 50.25, date: "2026-12-07",
+                               accountId: "a1", categoryId: groceries),
+                transactionRow(id: "rf1", type: "refund", title: "Dinner refund", amount: 80, date: "2026-12-08",
+                               accountId: "a1", categoryId: food, extra: ["relatedTransactionId": "ex1"]),
+                transactionRow(id: "tr1", type: "transfer", title: "Save", amount: 100, date: "2026-12-09",
+                               accountId: "a1", categoryId: nil, extra: ["transferToAccountId": "a2"]),
+                transactionRow(id: "ex0", title: "Old", amount: 30, date: "2026-11-20",
+                               accountId: "a1", categoryId: food),
+                transactionRow(id: "gone", title: "Deleted", amount: 999, date: "2026-12-10",
+                               accountId: "a1", categoryId: food),
+            ]
+            for entry in entries { await store.upsert(.transactions, record: entry) }
+            await store.delete(.transactions, id: "gone")
+            check(store.errorMessage == nil, "screen fixture saves")
+
+            let overview = LedgerOverview(month: isoDate("2026-12-01")!, transactions: store.rows("transactions"))
+            check(overview.income == 500 && overview.outflow == 170.25 && overview.net == 329.75,
+                  "overview totals subtract refunds and ignore transfers and deleted entries")
+            check(overview.transactions.map { string($0["id"]) } == ["tr1", "rf1", "ex2", "ex1", "in1"],
+                  "overview activity lists the month newest first")
+            check(overview.categoryTotals.map(\.amount) == [120, 50.25]
+                    && overview.categoryTotals.first?.name == "Food & Dining",
+                  "overview ranks net spending by category")
+            check(overview.cashFlow.count == 12
+                    && overview.cashFlow.suffix(4).map(\.amount) == [0, 30, 500, 170.25],
+                  "overview cash flow covers six months")
+
+            let balances = Dictionary(uniqueKeysWithValues: store.accountBalances.map { ($0.id, $0.balance) })
+            check(balances["a1"] == Decimal(string: "1199.75") && balances["a2"] == 100,
+                  "account balances apply every entry type")
+            await store.setArchived(.accounts, record: ["id": "a2"], archived: true)
+            check(store.netWorthByCurrency.first?.total == Decimal(string: "1199.75"),
+                  "total balance leaves out archived accounts")
+
+            await store.upsert(.budgets, record: [
+                "id": "b1", "period": "2026-12", "categoryId": food, "amount": 400,
+                "rollover": false, "alertThresholds": [80],
+            ])
+            let budget = store.budgetProgress(month: "2026-12").first
+            check(budget?.spent == 200 && budget?.progress == 0.5 && budget?.name == "Food & Dining",
+                  "budget progress uses the month's category spending")
+
+            check(store.activity(matching: "dinner", type: "all", month: "all").count == 2
+                    && store.activity(matching: "", type: "refund", month: "all").count == 1
+                    && store.activity(matching: "", type: "all", month: "2026-11").count == 1,
+                  "activity search and filters")
+            check(string(NSDecimalNumber(value: 0)) == "0" && string(NSDecimalNumber(value: 1)) == "1"
+                    && string(true) == "true", "amounts of 0 and 1 are not shown as true or false")
+
+            // Post due now, through the same code both apps call.
+            let start = Calendar.current.date(byAdding: .day, value: -7, to: .now)!
+            await store.upsert(.recurring, record: [
+                "id": "r1", "title": "Weekly", "type": "expense", "categoryId": food, "accountId": "a1",
+                "amount": 10, "frequency": "weekly", "interval": 1, "dueDay": 1,
+                "startDate": dateString(start), "enabled": true,
+            ])
+            await store.postDueRecurring()
+            let posted = store.rows("transactions").filter { string($0["id"]).hasPrefix("rec-r1-") }
+            check(store.errorMessage == nil && posted.count == 2, "due recurring entries post")
+            await store.delete(.transactions, id: string(posted.first?["id"]))
+            var schedule = store.rows("recurring").first ?? [:]
+            schedule["lastPostedDate"] = NSNull()
+            await store.update(.recurring, id: "r1", record: schedule)
+            await store.postDueRecurring()
+            check(store.rows("transactions").filter { string($0["id"]).hasPrefix("rec-r1-") }.count == 1
+                    && tableRows(store.tables, "transactions").contains { string($0["id"]) == "gone" },
+                  "posting again neither restores deleted entries nor drops tombstones")
+
+            // An invalid row saved by an older iPhone build can still be removed.
+            container.mainContext.insert(TransactionModel(
+                id: "old-bad", type: "expense", title: "Bad year", note: "", amount: 5,
+                date: LedgerDate.date(from: "2206-01-01")!, currency: "INR", accountId: "a1",
+                categoryId: food, createdAt: "", updatedAt: "", profileID: profile.id
+            ))
+            try container.mainContext.save()
+            await store.load()
+            await store.delete(.transactions, id: "old-bad")
+            check(store.errorMessage == nil
+                    && !store.rows("transactions").contains { string($0["id"]) == "old-bad" },
+                  "an out-of-range entry from an older version can be deleted")
+        } catch {
+            failures += 1
+            print("FAIL: screen calculation test threw \(error)")
         }
 
         // MARK: Investment property rename

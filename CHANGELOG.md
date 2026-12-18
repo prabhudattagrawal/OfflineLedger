@@ -4,8 +4,35 @@ All notable changes to OfflineLedger are documented here.
 
 ## [Unreleased]
 
+### Added
+
+- iPhone screens for every Mac section. The tab bar has Overview, Activity, and
+  More; More opens Accounts, Categories, Budgets, Recurring, Loans,
+  Investments, and Settings.
+- The iPhone Overview shows every Mac Overview view: month switcher, total
+  balance, income, outflow, net cash flow, investments, monthly cash flow
+  chart, expense categories, monthly activity, and upcoming EMIs.
+- iPhone adding and editing for all record types and entry types, swipe to
+  delete, archive and reopen, search and filters, "Post due now", category
+  rules, and data health.
+
+### Changed
+
+- Mac and iPhone share one record editor, the Overview cards, and the
+  calculations behind them.
+- Receipt saving on iPhone suggests a category from the category rules and
+  hides archived accounts.
+- A failed change shows the status "Last change not saved" instead of "Action
+  failed".
+
 ### Fixed
 
+- Transfers no longer store a hidden expense category, which could block
+  deleting that category.
+- Editors no longer show amounts of 0 or 1 as "false" or "true".
+- Older entries that break a validation rule can be corrected or deleted.
+- Editor titles read "Add Category" and "Add Recurring Entry", option names
+  read "EMI", "UPI", and "Starts with", and counts read "1 entry".
 - Mac "Import Anyway" now imports a snapshot from another profile; closing the
   alert no longer discards the pending import.
 - Mac transaction deletes are soft deletes, as on iPhone, so deleted entries no

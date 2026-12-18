@@ -335,6 +335,13 @@ enum LedgerStateValidator {
     }
 
     static func normalizeState(_ input: [String: [[String: Any]]]) throws -> [String: [[String: Any]]] {
+        let result = try normalizeRecords(input)
+        try validateIntegrity(result)
+        return result
+    }
+
+    /// Normalizes each row on its own, without cross-record integrity checks.
+    static func normalizeRecords(_ input: [String: [[String: Any]]]) throws -> [String: [[String: Any]]] {
         guard Set(input.keys) == Set(LedgerSchema.tables) else {
             throw LedgerStateError.message("A complete state snapshot is required.")
         }
@@ -343,7 +350,6 @@ enum LedgerStateValidator {
             let records = input[table] ?? []
             result[table] = try records.map { try normalizeRecord(table: table, source: $0) }
         }
-        try validateIntegrity(result)
         return result
     }
 

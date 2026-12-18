@@ -405,6 +405,7 @@ struct ReceiptResultView: View {
 
     @Environment(\.modelContext) private var modelContext
     @EnvironmentObject private var auth: AuthManager
+    @EnvironmentObject private var store: LedgerStore
     @Query(sort: \AccountModel.name) private var storedAccounts: [AccountModel]
     @Query(sort: \CategoryModel.name) private var storedCategories: [CategoryModel]
 
@@ -413,6 +414,7 @@ struct ReceiptResultView: View {
     @State private var amountText: String
     @State private var date: Date
     @State private var accountID = ""
+    @State private var categoryID = ""
     @State private var errorMessage: String?
 
     init(draft: ReceiptDraft, onCancel: @escaping () -> Void, onSaved: @escaping () -> Void) {
@@ -431,7 +433,7 @@ struct ReceiptResultView: View {
     private var profileID: String { auth.currentProfileID ?? "" }
 
     private var accounts: [AccountModel] {
-        storedAccounts.filter { $0.profileID == profileID }
+        storedAccounts.filter { $0.profileID == profileID && !$0.archived }
     }
 
     private var expenseCategories: [CategoryModel] {
@@ -481,6 +483,14 @@ struct ReceiptResultView: View {
                     }
                 }
 
+                Section("Category") {
+                    Picker("Category", selection: $categoryID) {
+                        ForEach(expenseCategories, id: \.id) { category in
+                            Text(category.name).tag(category.id)
+                        }
+                    }
+                }
+
                 if draft.containsNonINRCurrency || draft.assumesINR {
                     Section {
                         Text(draft.containsNonINRCurrency
@@ -514,6 +524,16 @@ struct ReceiptResultView: View {
                 if accountID.isEmpty {
                     accountID = accounts.first?.id ?? ""
                 }
+                if categoryID.isEmpty {
+                    categoryID = expenseCategories.first?.id ?? ""
+                }
+            }
+            .task {
+                if let suggestion = await store.suggestCategory(
+                    merchant: draft.merchant, description: draft.description
+                ) {
+                    categoryID = suggestion
+                }
             }
         }
     }
@@ -536,8 +556,8 @@ struct ReceiptResultView: View {
             errorMessage = "Choose an account. If there are none, add an account from the dashboard first."
             return
         }
-        guard let category = expenseCategories.first else {
-            errorMessage = "No expense category is available for this profile."
+        guard let category = expenseCategories.first(where: { $0.id == categoryID }) else {
+            errorMessage = "Choose an expense category."
             return
         }
         guard !profileID.isEmpty else {
@@ -580,6 +600,7 @@ struct ReceiptResultView: View {
         )
         do {
             try LedgerDataService.insertValidated(transaction, into: modelContext)
+            Task { await store.load() }
             onSaved()
         } catch {
             errorMessage = "Could not save the transaction: \(error.localizedDescription)"

@@ -1,681 +1,529 @@
 import SwiftUI
-import SwiftData
 
-// MARK: - iOS Dashboard view (main screen when signed in)
+// iPhone screens. Each Mac sidebar section has a matching screen here, built on
+// the same LedgerStore, calculations, and record editor.
 
-struct iOSDashboardView: View {
+// MARK: - Root tabs
+
+struct iOSLedgerView: View {
+    private enum Section: Hashable { case overview, activity, more }
+
+    @EnvironmentObject private var store: LedgerStore
     @EnvironmentObject private var auth: AuthManager
-    @Query(sort: \AccountModel.name) private var accounts: [AccountModel]
-    @Query(sort: \TransactionModel.date, order: .reverse) private var transactions: [TransactionModel]
-    @Query private var profiles: [ProfileModel]
-
-    @State private var activeSheet: Sheet?
-
-    private enum Sheet: String, Identifiable {
-        case addAccount, addTransaction, scanner, settings
-
-        var id: String { rawValue }
-    }
-
-    private struct CurrencyTotal: Identifiable {
-        let currency: String
-        let total: Decimal
-        var id: String { currency }
-    }
-
-    private var profile: ProfileModel? {
-        guard let id = auth.currentProfileID else { return nil }
-        return profiles.first { $0.id == id }
-    }
-
-    private var profileID: String { auth.currentProfileID ?? "" }
-
-    private var profileAccounts: [AccountModel] {
-        accounts.filter { $0.profileID == profileID }
-    }
-
-    private var activeTransactions: [TransactionModel] {
-        transactions.filter { $0.profileID == profileID && $0.deletedAt == nil }
-    }
-
-    private var displayName: String {
-        guard let profile else { return "—" }
-        let name = profile.fullName.trimmingCharacters(in: .whitespacesAndNewlines)
-        return name.isEmpty ? profile.username : name
-    }
+    @State private var section: Section = .overview
 
     var body: some View {
-        let balances = computeBalances()
-        let totals = currencyTotals(from: balances)
-        let activeAccounts = profileAccounts.filter { !$0.archived }
+        TabView(selection: $section) {
+            Tab("Overview", systemImage: LedgerPage.overview.symbol, value: Section.overview) {
+                NavigationStack { iOSOverviewView(showActivity: { section = .activity }) }
+            }
+            Tab("Activity", systemImage: LedgerPage.activity.symbol, value: Section.activity) {
+                NavigationStack { iOSActivityView() }
+            }
+            Tab("More", systemImage: "ellipsis", value: Section.more) {
+                NavigationStack { iOSMoreView() }
+            }
+        }
+        .task(id: auth.currentProfileID) {
+            if auth.isSignedIn { await store.load() }
+        }
+        .alert("Ledger", isPresented: Binding(
+            get: { store.errorMessage != nil },
+            set: { if !$0 { store.errorMessage = nil } }
+        )) {
+            Button("OK", role: .cancel) { store.errorMessage = nil }
+        } message: {
+            Text(store.errorMessage ?? "")
+        }
+    }
+}
 
-        NavigationStack {
-            List {
-                Section {
-                    VStack(alignment: .leading, spacing: 6) {
-                        Text("Signed in as \(displayName)")
-                            .font(.subheadline)
-                            .foregroundStyle(.secondary)
-                        Text("Total balance")
-                            .font(.subheadline)
-                            .foregroundStyle(.secondary)
-                        if totals.isEmpty {
-                            Text(ledgerMoney(0))
-                                .font(.system(size: 34, weight: .bold, design: .rounded))
-                                .monospacedDigit()
-                        } else {
-                            ForEach(totals) { entry in
-                                Text(ledgerMoney(entry.total, currencyCode: entry.currency))
-                                    .font(.system(size: 34, weight: .bold, design: .rounded))
-                                    .monospacedDigit()
-                            }
-                        }
-                        Text("\(activeAccounts.count) active account\(activeAccounts.count == 1 ? "" : "s") · \(activeTransactions.count) transaction\(activeTransactions.count == 1 ? "" : "s")")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                    }
-                    .padding(.vertical, 4)
+private struct iOSMoreView: View {
+    var body: some View {
+        List {
+            link(.accounts) { iOSAccountsView() }
+            link(.categories) { iOSCategoriesView() }
+            link(.budgets) { iOSBudgetsView() }
+            link(.recurring) { iOSRecordListView(page: .recurring, table: .recurring) }
+            link(.loans) { iOSRecordListView(page: .loans, table: .emis) }
+            link(.investments) { iOSRecordListView(page: .investments, table: .investments) }
+            link(.settings) { iOSSettingsView() }
+        }
+        .navigationTitle("More")
+    }
+
+    private func link(_ page: LedgerPage, @ViewBuilder destination: () -> some View) -> some View {
+        NavigationLink(destination: destination) {
+            Label(page.rawValue, systemImage: page.symbol)
+        }
+    }
+}
+
+// MARK: - Shared list behaviour
+
+private extension View {
+    func editorSheet(_ editor: Binding<EditorSelection?>, store: LedgerStore) -> some View {
+        sheet(item: editor) { selection in
+            NativeRecordEditor(selection: selection, store: store)
+        }
+    }
+
+    /// Tap to edit; swipe to delete or, where supported, archive.
+    func recordActions(_ record: [String: Any], table: LedgerTable, store: LedgerStore,
+                       editor: Binding<EditorSelection?>, pendingDelete: Binding<PendingDelete?>,
+                       canArchive: Bool = false) -> some View {
+        let archived = bool(record["archived"])
+        return Button {
+            editor.wrappedValue = EditorSelection(table: table, record: record)
+        } label: {
+            self.contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityHint("Opens the editor")
+        .swipeActions(edge: .trailing, allowsFullSwipe: false) {
+            // Not a destructive role: that removes the row before it is confirmed.
+            Button {
+                pendingDelete.wrappedValue = PendingDelete(table: table, recordID: string(record["id"]))
+            } label: {
+                Label("Delete", systemImage: "trash")
+            }
+            .tint(.red)
+            if canArchive {
+                Button {
+                    Task { await store.setArchived(table, record: record, archived: !archived) }
+                } label: {
+                    Label(archived ? "Reopen" : "Archive", systemImage: archived ? "tray.and.arrow.up" : "archivebox")
                 }
+                .tint(.orange)
+            }
+        }
+    }
 
-                Section("Quick actions") {
-                    Button {
-                        activeSheet = .addAccount
-                    } label: {
-                        Label("Add account", systemImage: "building.columns")
+    func deleteConfirmation(_ pending: Binding<PendingDelete?>, store: LedgerStore) -> some View {
+        alert("Delete this item?", isPresented: Binding(
+            get: { pending.wrappedValue != nil },
+            set: { if !$0 { pending.wrappedValue = nil } }
+        ), presenting: pending.wrappedValue) { item in
+            Button("Delete", role: .destructive) {
+                Task { await store.delete(item.table, id: item.recordID) }
+            }
+            Button("Cancel", role: .cancel) {}
+        } message: { _ in
+            Text("Linked records may block deletion. Archive accounts and categories when possible.")
+        }
+    }
+}
+
+private struct PendingDelete {
+    let table: LedgerTable
+    let recordID: String
+}
+
+private struct AddButton: View {
+    let page: LedgerPage
+    let table: LedgerTable
+    @Binding var editor: EditorSelection?
+
+    var body: some View {
+        Button { editor = EditorSelection(table: table, record: nil) } label: {
+            Label("Add \(page.addLabel)", systemImage: "plus")
+        }
+    }
+}
+
+// MARK: - Overview
+
+private struct iOSOverviewView: View {
+    @EnvironmentObject private var store: LedgerStore
+    let showActivity: () -> Void
+    @State private var month = Calendar.current.dateInterval(of: .month, for: .now)?.start ?? .now
+    @State private var editor: EditorSelection?
+    @State private var scanning = false
+
+    private let recentLimit = 10
+
+    var body: some View {
+        let overview = LedgerOverview(month: month, transactions: store.rows("transactions"))
+        ScrollView {
+            VStack(spacing: 16) {
+                monthPicker
+                netWorthCard
+                LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 16) {
+                    MetricCard(title: "Income", value: money(overview.income), symbol: "arrow.down.left", tint: .green)
+                    MetricCard(title: "Outflow", value: money(overview.outflow), symbol: "arrow.up.right", tint: .red)
+                    MetricCard(title: "Net cash flow", value: money(overview.net), symbol: "equal",
+                               tint: overview.net >= 0 ? .green : .red)
+                    MetricCard(title: "Investments",
+                               value: money(store.rows("investments").reduce(0) { $0 + amount($1["value"]) }),
+                               symbol: "chart.line.uptrend.xyaxis", tint: .ledgerAccent)
+                }
+                CashFlowCard(points: overview.cashFlow)
+                ExpenseCategoriesCard(totals: overview.categoryTotals)
+                activityCard(overview)
+                UpcomingEMIsCard(loans: store.rows("emis"))
+            }
+            .padding()
+        }
+        .groupBoxStyle(LedgerCardStyle())
+        .background(Color(uiColor: .systemGroupedBackground))
+        .navigationTitle("Overview")
+        .toolbar {
+            ToolbarItem(placement: .topBarTrailing) {
+                Menu {
+                    Button { editor = EditorSelection(table: .transactions, record: nil) } label: {
+                        Label("Add entry", systemImage: "plus.circle")
                     }
-                    Button {
-                        activeSheet = activeAccounts.isEmpty ? .addAccount : .addTransaction
-                    } label: {
-                        Label("Add transaction", systemImage: "plus.circle")
-                    }
-                    Button {
-                        activeSheet = .scanner
-                    } label: {
+                    .disabled(store.rows("accounts").isEmpty)
+                    Button { scanning = true } label: {
                         Label("Scan receipt", systemImage: "doc.text.viewfinder")
                     }
-                    if activeAccounts.isEmpty {
-                        Text("Create an account first, then add transactions or save scanned receipts.")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
+                    .disabled(store.rows("accounts").isEmpty)
+                    Button { editor = EditorSelection(table: .accounts, record: nil) } label: {
+                        Label("Add account", systemImage: LedgerPage.accounts.symbol)
                     }
-                }
-
-                Section("Accounts") {
-                    if profileAccounts.isEmpty {
-                        Text("No accounts yet.")
-                            .foregroundStyle(.secondary)
-                    } else {
-                        ForEach(profileAccounts, id: \.id) { account in
-                            HStack {
-                                VStack(alignment: .leading, spacing: 2) {
-                                    Text(account.name)
-                                    Text(account.archived ? "\(account.type) · Archived" : account.type)
-                                        .font(.caption)
-                                        .foregroundStyle(.secondary)
-                                }
-                                Spacer()
-                                Text(ledgerMoney(balances[account.id] ?? account.openingBalance, currencyCode: account.currency))
-                                    .monospacedDigit()
-                            }
-                        }
-                    }
-                }
-
-                Section("Recent activity") {
-                    if activeTransactions.isEmpty {
-                        Text("No transactions yet.")
-                            .foregroundStyle(.secondary)
-                    } else {
-                        ForEach(Array(activeTransactions.prefix(10)), id: \.id) { transaction in
-                            TransactionRow(
-                                transaction: transaction,
-                                accountName: accountName(for: transaction.accountId)
-                            )
-                        }
-                        NavigationLink {
-                            ActivityListView()
-                        } label: {
-                            Text(activeTransactions.count > 10
-                                 ? "View all \(activeTransactions.count) transactions"
-                                 : "View all activity")
-                        }
-                    }
-                }
-
-                Section("Storage") {
-                    Label("Saved on this iPhone", systemImage: "iphone")
-                    Label("iCloud sync not enabled yet", systemImage: "icloud.slash")
+                } label: {
+                    Label("Add", systemImage: "plus")
                 }
             }
-            .navigationTitle("OfflineLedger")
-            .toolbar {
-                ToolbarItem(placement: .topBarTrailing) {
-                    Button {
-                        activeSheet = .settings
-                    } label: {
-                        Image(systemName: "gearshape")
-                    }
-                    .accessibilityLabel("Settings")
+        }
+        .editorSheet($editor, store: store)
+        .sheet(isPresented: $scanning) { ReceiptCameraView() }
+    }
+
+    private var monthPicker: some View {
+        HStack {
+            Button { shiftMonth(-1) } label: { Image(systemName: "chevron.left") }
+                .accessibilityLabel("Previous month")
+            Text(month.formatted(.dateTime.month(.wide).year()))
+                .font(.headline)
+                .frame(maxWidth: .infinity)
+            Button { shiftMonth(1) } label: { Image(systemName: "chevron.right") }
+                .accessibilityLabel("Next month")
+        }
+        .buttonStyle(.bordered)
+    }
+
+    private var netWorthCard: some View {
+        GroupBox("Total balance") {
+            VStack(alignment: .leading, spacing: 6) {
+                let totals = store.netWorthByCurrency
+                if totals.isEmpty {
+                    Text(money(0)).font(.largeTitle.bold()).monospacedDigit()
+                }
+                ForEach(totals, id: \.currency) { entry in
+                    Text(ledgerMoney(entry.total, currencyCode: entry.currency))
+                        .font(.largeTitle.bold()).monospacedDigit()
+                        .minimumScaleFactor(0.6).lineLimit(1)
+                }
+                if store.rows("accounts").isEmpty {
+                    Text("Create an account first, then add entries or scan receipts.")
+                        .font(.caption).foregroundStyle(.secondary)
+                    Button("Add account") { editor = EditorSelection(table: .accounts, record: nil) }
+                        .buttonStyle(.borderedProminent)
                 }
             }
-            .sheet(item: $activeSheet) { sheet in
-                switch sheet {
-                case .addAccount:
-                    AddAccountView()
-                case .addTransaction:
-                    AddTransactionView()
-                case .scanner:
-                    ReceiptCameraView()
-                case .settings:
-                    iOSSettingsView()
-                }
-            }
+            .frame(maxWidth: .infinity, alignment: .leading)
         }
     }
 
-    private func accountName(for id: String) -> String {
-        profileAccounts.first { $0.id == id }?.name ?? "Unknown account"
-    }
-
-    /// Computes every account balance in a single pass over the transactions.
-    private func computeBalances() -> [String: Decimal] {
-        var result: [String: Decimal] = [:]
-        for account in profileAccounts {
-            result[account.id] = account.openingBalance
-        }
-        for transaction in activeTransactions {
-            switch transaction.type {
-            case "income", "refund", "adjustment":
-                if result[transaction.accountId] != nil {
-                    result[transaction.accountId, default: 0] += transaction.amount
+    private func activityCard(_ overview: LedgerOverview) -> some View {
+        GroupBox {
+            VStack(alignment: .leading, spacing: 10) {
+                HStack {
+                    VStack(alignment: .leading) {
+                        Text("Monthly activity").font(.headline)
+                        Text("\(overview.transactions.count) entries · \(month.formatted(.dateTime.month(.wide).year()))")
+                            .font(.caption).foregroundStyle(.secondary)
+                    }
+                    Spacer()
+                    Button("See all", action: showActivity).font(.subheadline)
                 }
-            case "expense", "emi", "investment":
-                if result[transaction.accountId] != nil {
-                    result[transaction.accountId, default: 0] -= transaction.amount
+                ForEach(Array(overview.transactions.prefix(recentLimit).enumerated()), id: \.offset) { index, row in
+                    if index > 0 { Divider() }
+                    LedgerEntryRow(record: row)
                 }
-            case "transfer":
-                if result[transaction.accountId] != nil {
-                    result[transaction.accountId, default: 0] -= transaction.amount
+                if overview.transactions.isEmpty {
+                    Text("No entries this month.").foregroundStyle(.secondary)
                 }
-                if let destination = transaction.transferToAccountId, result[destination] != nil {
-                    result[destination, default: 0] += transaction.amount
-                }
-            default:
-                break
             }
+            .frame(maxWidth: .infinity, alignment: .leading)
         }
-        return result
     }
 
-    private func currencyTotals(from balances: [String: Decimal]) -> [CurrencyTotal] {
-        var totals: [String: Decimal] = [:]
-        for account in profileAccounts where account.includeInNetWorth && !account.archived {
-            totals[account.currency, default: 0] += balances[account.id] ?? account.openingBalance
-        }
-        return totals
-            .sorted { $0.key < $1.key }
-            .map { CurrencyTotal(currency: $0.key, total: $0.value) }
+    private func shiftMonth(_ by: Int) {
+        month = Calendar.current.date(byAdding: .month, value: by, to: month) ?? month
     }
 }
 
-// MARK: - Transaction row
+// MARK: - Activity
 
-struct TransactionRow: View {
-    let transaction: TransactionModel
-    let accountName: String
-
-    private var isCredit: Bool {
-        switch transaction.type {
-        case "income", "refund": return true
-        case "adjustment": return transaction.amount >= 0
-        default: return false
-        }
-    }
-
-    private var tintColor: Color {
-        if isCredit { return .green }
-        if transaction.type == "adjustment" { return .orange }
-        return .red
-    }
-
-    private var title: String {
-        if !transaction.title.isEmpty { return transaction.title }
-        if let payee = transaction.payee, !payee.isEmpty { return payee }
-        return "Transaction"
-    }
-
-    private var symbol: String {
-        switch transaction.type {
-        case "income": return "arrow.down.left.circle.fill"
-        case "refund": return "arrow.uturn.backward.circle.fill"
-        case "expense": return "arrow.up.right.circle.fill"
-        case "transfer": return "arrow.left.arrow.right.circle.fill"
-        case "adjustment": return "slider.horizontal.3"
-        case "investment": return "chart.line.uptrend.xyaxis.circle.fill"
-        case "emi": return "calendar.circle.fill"
-        default: return "circle.fill"
-        }
-    }
-
-    private var amountText: String {
-        let magnitude = transaction.amount < 0 ? -transaction.amount : transaction.amount
-        return "\(isCredit ? "+" : "-")\(ledgerMoney(magnitude, currencyCode: transaction.currency))"
-    }
+private struct iOSActivityView: View {
+    @EnvironmentObject private var store: LedgerStore
+    @State private var query = ""
+    @State private var typeFilter = "all"
+    @State private var monthFilter = "all"
+    @State private var editor: EditorSelection?
+    @State private var pendingDelete: PendingDelete?
+    @State private var scanning = false
 
     var body: some View {
-        HStack(spacing: 12) {
-            Image(systemName: symbol)
-                .foregroundStyle(tintColor)
-                .font(.title3)
-            VStack(alignment: .leading, spacing: 2) {
-                Text(title)
-                    .lineLimit(1)
-                Text("\(accountName) · \(transaction.date.formatted(date: .abbreviated, time: .omitted))")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
+        let entries = store.activity(matching: query, type: typeFilter, month: monthFilter)
+        List {
+            Section {
+                ForEach(entries, id: \.ledgerID) { record in
+                    LedgerEntryRow(record: record)
+                        .recordActions(record, table: .transactions, store: store,
+                                       editor: $editor, pendingDelete: $pendingDelete)
+                }
+                if entries.isEmpty {
+                    Text(store.rows("transactions").isEmpty ? "No entries yet." : "No entries match.")
+                        .foregroundStyle(.secondary)
+                }
+            } header: {
+                Text(entryCountLabel(entries.count))
             }
-            Spacer()
-            Text(amountText)
-                .monospacedDigit()
-                .foregroundStyle(isCredit ? Color.green : Color.primary)
         }
+        .navigationTitle("Activity")
+        .searchable(text: $query, prompt: "Search descriptions, payees, notes")
+        .toolbar {
+            ToolbarItem(placement: .topBarLeading) {
+                Menu {
+                    Picker("Type", selection: $typeFilter) {
+                        Text("All types").tag("all")
+                        ForEach(LedgerStore.entryTypes, id: \.self) { Text(optionLabel($0)).tag($0) }
+                    }
+                    Picker("Month", selection: $monthFilter) {
+                        Text("All dates").tag("all")
+                        ForEach(store.activityMonths, id: \.self) { Text(monthLabel($0)).tag($0) }
+                    }
+                } label: {
+                    Label("Filter", systemImage: typeFilter == "all" && monthFilter == "all"
+                          ? "line.3.horizontal.decrease" : "line.3.horizontal.decrease.circle.fill")
+                }
+                .pickerStyle(.menu)
+            }
+            ToolbarItem(placement: .topBarTrailing) {
+                Button { scanning = true } label: { Label("Scan receipt", systemImage: "doc.text.viewfinder") }
+                    .disabled(store.rows("accounts").isEmpty)
+            }
+            ToolbarItem(placement: .topBarTrailing) {
+                AddButton(page: .activity, table: .transactions, editor: $editor)
+                    .disabled(store.rows("accounts").isEmpty)
+            }
+        }
+        .editorSheet($editor, store: store)
+        .sheet(isPresented: $scanning) { ReceiptCameraView() }
+        .deleteConfirmation($pendingDelete, store: store)
     }
 }
 
-// MARK: - Full activity list
+// MARK: - Accounts
 
-struct ActivityListView: View {
-    @EnvironmentObject private var auth: AuthManager
-    @Environment(\.modelContext) private var modelContext
-    @Query(sort: \TransactionModel.date, order: .reverse) private var transactions: [TransactionModel]
-    @Query private var accounts: [AccountModel]
-    @State private var query = ""
-    @State private var errorMessage: String?
+struct iOSAccountsView: View {
+    @EnvironmentObject private var store: LedgerStore
+    @State private var editor: EditorSelection?
+    @State private var pendingDelete: PendingDelete?
 
-    private var profileID: String { auth.currentProfileID ?? "" }
-
-    private var profileTransactions: [TransactionModel] {
-        transactions.filter { $0.profileID == profileID && $0.deletedAt == nil }
-    }
-
-    private var filtered: [TransactionModel] {
-        let active = profileTransactions
-        let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { return active }
-        return active.filter {
-            $0.title.localizedCaseInsensitiveContains(trimmed)
-                || ($0.payee ?? "").localizedCaseInsensitiveContains(trimmed)
-                || $0.note.localizedCaseInsensitiveContains(trimmed)
-                || accountName(for: $0.accountId).localizedCaseInsensitiveContains(trimmed)
+    var body: some View {
+        List {
+            ForEach(store.accountBalances) { item in
+                HStack {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(item.name).font(.headline)
+                        Text("\(optionLabel(item.type)) · Opening \(money(amount(item.record["openingBalance"]), currency: item.currency))\(item.archived ? " · Archived" : "")")
+                            .font(.caption).foregroundStyle(.secondary)
+                    }
+                    Spacer()
+                    Text(ledgerMoney(item.balance, currencyCode: item.currency))
+                        .font(.headline.monospacedDigit())
+                }
+                .opacity(item.archived ? 0.55 : 1)
+                .recordActions(item.record, table: .accounts, store: store,
+                               editor: $editor, pendingDelete: $pendingDelete, canArchive: true)
+            }
+            if store.rows("accounts").isEmpty {
+                Text("No accounts yet. Add one to start recording entries.").foregroundStyle(.secondary)
+            }
         }
+        .navigationTitle("Accounts")
+        .toolbar { AddButton(page: .accounts, table: .accounts, editor: $editor) }
+        .editorSheet($editor, store: store)
+        .deleteConfirmation($pendingDelete, store: store)
+    }
+}
+
+// MARK: - Categories
+
+private struct iOSCategoriesView: View {
+    @EnvironmentObject private var store: LedgerStore
+    @State private var editor: EditorSelection?
+    @State private var pendingDelete: PendingDelete?
+
+    var body: some View {
+        List {
+            ForEach(store.rows("categories"), id: \.ledgerID) { record in
+                let archived = bool(record["archived"])
+                HStack {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(string(record["name"])).font(.headline)
+                        Text(optionLabel(string(record["type"]))).font(.caption).foregroundStyle(.secondary)
+                    }
+                    Spacer()
+                    if archived { Text("Archived").font(.caption).foregroundStyle(.secondary) }
+                }
+                .opacity(archived ? 0.55 : 1)
+                .recordActions(record, table: .categories, store: store,
+                               editor: $editor, pendingDelete: $pendingDelete, canArchive: true)
+            }
+        }
+        .navigationTitle("Categories")
+        .toolbar { AddButton(page: .categories, table: .categories, editor: $editor) }
+        .editorSheet($editor, store: store)
+        .deleteConfirmation($pendingDelete, store: store)
+    }
+}
+
+// MARK: - Category rules
+
+struct iOSCategoryRulesView: View {
+    @EnvironmentObject private var store: LedgerStore
+    @State private var editor: EditorSelection?
+    @State private var pendingDelete: PendingDelete?
+
+    var body: some View {
+        List {
+            Section {
+                ForEach(store.rows("categoryRules"), id: \.ledgerID) { rule in
+                    let enabled = bool(rule["enabled"])
+                    HStack {
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text(string(rule["pattern"])).font(.headline)
+                            Text("\(string(rule["matchType"])) · \(store.categoryName(string(rule["categoryId"]))) · priority \(string(rule["priority"]))")
+                                .font(.caption).foregroundStyle(.secondary)
+                        }
+                        Spacer()
+                        Text(enabled ? "Enabled" : "Paused")
+                            .font(.caption).foregroundStyle(enabled ? .green : .secondary)
+                    }
+                    .recordActions(rule, table: .categoryRules, store: store,
+                                   editor: $editor, pendingDelete: $pendingDelete)
+                }
+            } footer: {
+                Text("Rules assign categories to matching receipt descriptions.")
+            }
+        }
+        .navigationTitle("Category rules")
+        .toolbar {
+            Button { editor = EditorSelection(table: .categoryRules, record: nil) } label: {
+                Label("Add category rule", systemImage: "plus")
+            }
+        }
+        .editorSheet($editor, store: store)
+        .deleteConfirmation($pendingDelete, store: store)
+    }
+}
+
+// MARK: - Budgets
+
+struct iOSBudgetsView: View {
+    @EnvironmentObject private var store: LedgerStore
+    @State private var editor: EditorSelection?
+    @State private var pendingDelete: PendingDelete?
+    @State private var month = monthKey(dateString(.now))
+
+    var body: some View {
+        let progress = store.budgetProgress(month: month)
+        List {
+            Section {
+                Picker("Month", selection: $month) {
+                    ForEach(store.budgetMonths, id: \.self) { Text(monthLabel($0)).tag($0) }
+                }
+            }
+            Section {
+                ForEach(progress) { item in
+                    if let record = store.rows("budgets").first(where: { string($0["id"]) == item.id }) {
+                        BudgetProgressRow(item: item)
+                            .recordActions(record, table: .budgets, store: store,
+                                           editor: $editor, pendingDelete: $pendingDelete)
+                    }
+                }
+                if progress.isEmpty {
+                    Text("No budgets for \(monthLabel(month)). Add one to track spending.")
+                        .foregroundStyle(.secondary)
+                }
+            }
+        }
+        .navigationTitle("Budgets")
+        .toolbar { AddButton(page: .budgets, table: .budgets, editor: $editor) }
+        .editorSheet($editor, store: store)
+        .deleteConfirmation($pendingDelete, store: store)
+    }
+}
+
+// MARK: - Recurring, loans, investments
+
+private struct iOSRecordListView: View {
+    @EnvironmentObject private var store: LedgerStore
+    let page: LedgerPage
+    let table: LedgerTable
+    @State private var postedCount: Int?
+    @State private var query = ""
+    @State private var editor: EditorSelection?
+    @State private var pendingDelete: PendingDelete?
+
+    private var records: [[String: Any]] {
+        let all = store.rows(table.rawValue)
+        guard !query.isEmpty else { return all }
+        return all.filter { (recordTitle($0) + "\n" + recordSubtitle($0)).localizedCaseInsensitiveContains(query) }
     }
 
     var body: some View {
         List {
-            if filtered.isEmpty {
-                Text(profileTransactions.isEmpty ? "No transactions yet." : "No transactions match “\(query)”.")
-                    .foregroundStyle(.secondary)
-            } else {
-                ForEach(filtered, id: \.id) { transaction in
-                    TransactionRow(
-                        transaction: transaction,
-                        accountName: accountName(for: transaction.accountId)
-                    )
-                    .swipeActions(edge: .trailing) {
-                        Button(role: .destructive) {
-                            delete(transaction)
-                        } label: {
-                            Label("Delete", systemImage: "trash")
-                        }
+            if page == .recurring {
+                Button("Post due now") {
+                    Task {
+                        let count = await store.postDueRecurring()
+                        if count > 0 { postedCount = count }
                     }
                 }
+                .disabled(store.isBusy)
+            }
+            Section {
+                ForEach(records, id: \.ledgerID) { record in
+                    HStack {
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text(recordTitle(record)).font(.headline)
+                            if !recordSubtitle(record).isEmpty {
+                                Text(recordSubtitle(record)).font(.caption).foregroundStyle(.secondary)
+                            }
+                            if table == .emis {
+                                Text("Balance \(money(amount(record["balance"]))) · due day \(string(record["dueDay"]))")
+                                    .font(.caption).foregroundStyle(.secondary)
+                            }
+                        }
+                        Spacer()
+                        Text(recordValue(record, in: table)).font(.subheadline.weight(.semibold)).monospacedDigit()
+                    }
+                    .recordActions(record, table: table, store: store,
+                                   editor: $editor, pendingDelete: $pendingDelete)
+                }
+            } header: {
+                Text(itemCountLabel(records.count))
+            } footer: {
+                Text(page.description)
             }
         }
-        .navigationTitle("Activity")
-        .inlineNavigationTitle()
-        .searchable(text: $query, prompt: "Search transactions")
-        .alert("Could Not Delete", isPresented: Binding(
-            get: { errorMessage != nil },
-            set: { if !$0 { errorMessage = nil } }
+        .alert("Recurring Entries Posted", isPresented: Binding(
+            get: { postedCount != nil }, set: { if !$0 { postedCount = nil } }
         )) {
-            Button("OK", role: .cancel) { errorMessage = nil }
+            Button("OK") {}
         } message: {
-            Text(errorMessage ?? "")
+            Text("\(entryCountLabel(postedCount ?? 0)) added to Activity.")
         }
-    }
-
-    private func accountName(for id: String) -> String {
-        accounts.first { $0.profileID == profileID && $0.id == id }?.name ?? "Unknown account"
-    }
-
-    private func delete(_ transaction: TransactionModel) {
-        guard auth.enforceSessionValidity(), transaction.profileID == profileID else { return }
-        let targetProfileID = profileID
-        let transactionID = transaction.id
-        do {
-            let allTransactions = try modelContext.fetch(FetchDescriptor<TransactionModel>(
-                predicate: #Predicate { $0.profileID == targetProfileID }
-            ))
-            let allInvestments = try modelContext.fetch(FetchDescriptor<InvestmentModel>(
-                predicate: #Predicate { $0.profileID == targetProfileID }
-            ))
-            if allInvestments.contains(where: { $0.transferId == transactionID }) {
-                errorMessage = "This transfer funds an investment. Update the investment before deleting it."
-                return
-            }
-            let refunds = allTransactions.filter { $0.relatedTransactionId == transactionID }
-            if refunds.contains(where: { ($0.deletedAt ?? "").isEmpty }) {
-                errorMessage = "Delete linked refunds first, then delete this entry."
-                return
-            }
-            let fees = allTransactions.filter {
-                $0.type == "expense" && $0.transferId == transactionID
-                    && ($0.deletedAt ?? "").isEmpty
-            }
-            let now = LedgerDate.timestampString(from: Date())
-            let syncNow = Date()
-            if transaction.type == "emi",
-               let loanID = transaction.loanId,
-               let principal = transaction.principalAmount {
-                let loans = try modelContext.fetch(FetchDescriptor<EmiModel>(
-                    predicate: #Predicate { $0.id == loanID && $0.profileID == targetProfileID }
-                ))
-                if let loan = loans.first {
-                    var balance = loan.balance + principal
-                    var rounded = Decimal()
-                    NSDecimalRound(&rounded, &balance, 2, .plain)
-                    loan.balance = rounded
-                    loan.syncUpdatedAt = syncNow
-                }
-            }
-            for fee in fees {
-                fee.deletedAt = now
-                fee.updatedAt = now
-                fee.syncUpdatedAt = syncNow
-            }
-            transaction.deletedAt = now
-            transaction.updatedAt = now
-            transaction.syncUpdatedAt = syncNow
-            try modelContext.save()
-        } catch {
-            modelContext.rollback()
-            errorMessage = "Could not delete the transaction: \(error.localizedDescription)"
-        }
-    }
-}
-
-// MARK: - Add account
-
-struct AddAccountView: View {
-    @Environment(\.dismiss) private var dismiss
-    @Environment(\.modelContext) private var modelContext
-    @EnvironmentObject private var auth: AuthManager
-    @Query private var accounts: [AccountModel]
-    @State private var accountName = ""
-    @State private var accountType = "cash"
-    @State private var openingBalance = ""
-    @State private var errorMessage: String?
-
-    private let accountTypes: [(label: String, value: String)] = [
-        ("Cash", "cash"),
-        ("Bank", "savings"),
-        ("Credit Card", "credit-card"),
-        ("Wallet", "wallet"),
-        ("Other", "custom"),
-    ]
-
-    var body: some View {
-        NavigationStack {
-            Form {
-                Section("Account Details") {
-                    TextField("Account name", text: $accountName)
-                        .noAutocapitalization()
-                        .limitLedgerText($accountName)
-                    Picker("Type", selection: $accountType) {
-                        ForEach(accountTypes, id: \.value) { type in
-                            Text(type.label).tag(type.value)
-                        }
-                    }
-                    TextField("Opening balance (INR)", text: $openingBalance)
-                        .keyboardType(.numbersAndPunctuation)
-                        .noAutocapitalization()
-                }
-            }
-            .navigationTitle("Add Account")
-            .inlineNavigationTitle()
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("Cancel") { dismiss() }
-                }
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("Add") { save() }
-                        .disabled(accountName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-                }
-            }
-            .alert("Could Not Save", isPresented: Binding(
-                get: { errorMessage != nil },
-                set: { if !$0 { errorMessage = nil } }
-            )) {
-                Button("OK", role: .cancel) { errorMessage = nil }
-            } message: {
-                Text(errorMessage ?? "")
-            }
-        }
-    }
-
-    private func save() {
-        guard auth.enforceSessionValidity() else { return }
-        let name = accountName.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !name.isEmpty else {
-            errorMessage = "Enter an account name."
-            return
-        }
-        if !openingBalance.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
-           ledgerParseDecimal(openingBalance) == nil {
-            errorMessage = "Enter a valid opening balance, for example 1000 or 1000.50."
-            return
-        }
-        guard let profileID = auth.currentProfileID, !profileID.isEmpty else {
-            errorMessage = "Sign in again to add an account."
-            return
-        }
-        let account = AccountModel(
-            id: UUID().uuidString.lowercased(),
-            name: name,
-            type: accountType,
-            currency: "INR",
-            openingBalance: ledgerParseDecimal(openingBalance) ?? 0,
-            openingDate: Date(),
-            includeInNetWorth: true,
-            archived: false,
-            sortOrder: Int64(accounts.filter { $0.profileID == profileID }.count),
-            profileID: profileID
-        )
-        do {
-            try LedgerDataService.insertValidated(account, into: modelContext)
-            dismiss()
-        } catch {
-            errorMessage = "Could not save the account: \(error.localizedDescription)"
-        }
-    }
-}
-
-// MARK: - Add transaction
-
-struct AddTransactionView: View {
-    @Environment(\.dismiss) private var dismiss
-    @Environment(\.modelContext) private var modelContext
-    @EnvironmentObject private var auth: AuthManager
-    @Query(sort: \AccountModel.name) private var accounts: [AccountModel]
-    @Query(sort: \CategoryModel.name) private var categories: [CategoryModel]
-
-    @State private var transactionType = "expense"
-    @State private var amount = ""
-    @State private var title = ""
-    @State private var date = Date()
-    @State private var accountID = ""
-    @State private var categoryID = ""
-    @State private var errorMessage: String?
-
-    private var profileID: String { auth.currentProfileID ?? "" }
-
-    private var activeAccounts: [AccountModel] {
-        accounts.filter { $0.profileID == profileID && !$0.archived }
-    }
-
-    private var availableCategories: [CategoryModel] {
-        categories.filter {
-            $0.profileID == profileID && !$0.archived && $0.type == transactionType
-        }
-    }
-
-    private var canSave: Bool {
-        !title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-            && (ledgerParseDecimal(amount) ?? 0) > 0
-            && activeAccounts.contains { $0.id == accountID }
-            && availableCategories.contains { $0.id == categoryID }
-    }
-
-    var body: some View {
-        NavigationStack {
-            Form {
-                Section("Transaction Details") {
-                    Picker("Type", selection: $transactionType) {
-                        Text("Expense").tag("expense")
-                        Text("Income").tag("income")
-                    }
-                    .pickerStyle(.segmented)
-
-                    TextField("Amount (INR)", text: $amount)
-                        .keyboardType(.numbersAndPunctuation)
-                        .noAutocapitalization()
-                    TextField("Description", text: $title)
-                        .noAutocapitalization()
-                        .limitLedgerText($title)
-                    DatePicker("Date", selection: $date, in: LedgerDate.supportedRange,
-                               displayedComponents: .date)
-                }
-
-                Section("Account") {
-                    if activeAccounts.isEmpty {
-                        Text("No accounts available. Add an account first.")
-                            .foregroundStyle(.secondary)
-                    } else {
-                        Picker("Account", selection: $accountID) {
-                            Text("Select account").tag("")
-                            ForEach(activeAccounts, id: \.id) { account in
-                                Text(account.name).tag(account.id)
-                            }
-                        }
-                    }
-                    if availableCategories.isEmpty {
-                        Text("No categories available for this transaction type.")
-                            .foregroundStyle(.secondary)
-                    } else {
-                        Picker("Category", selection: $categoryID) {
-                            ForEach(availableCategories, id: \.id) { category in
-                                Text(category.name).tag(category.id)
-                            }
-                        }
-                    }
-                }
-            }
-            .navigationTitle("Add Transaction")
-            .inlineNavigationTitle()
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("Cancel") { dismiss() }
-                }
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("Add") { save() }
-                        .disabled(!canSave)
-                }
-            }
-            .onAppear {
-                if accountID.isEmpty {
-                    accountID = activeAccounts.first?.id ?? ""
-                }
-                if !availableCategories.contains(where: { $0.id == categoryID }) {
-                    categoryID = availableCategories.first?.id ?? ""
-                }
-            }
-            .onChange(of: transactionType) { _, _ in
-                if !availableCategories.contains(where: { $0.id == categoryID }) {
-                    categoryID = availableCategories.first?.id ?? ""
-                }
-            }
-            .alert("Could Not Save", isPresented: Binding(
-                get: { errorMessage != nil },
-                set: { if !$0 { errorMessage = nil } }
-            )) {
-                Button("OK", role: .cancel) { errorMessage = nil }
-            } message: {
-                Text(errorMessage ?? "")
-            }
-        }
-    }
-
-    private func save() {
-        guard auth.enforceSessionValidity() else { return }
-        let trimmedTitle = title.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmedTitle.isEmpty else {
-            errorMessage = "Enter a description."
-            return
-        }
-        guard let parsedAmount = ledgerParseDecimal(amount), parsedAmount > 0 else {
-            errorMessage = "Enter an amount greater than zero, for example 250 or 250.50."
-            return
-        }
-        guard let account = activeAccounts.first(where: { $0.id == accountID }) else {
-            errorMessage = "Choose an account. If there are none, add an account first."
-            return
-        }
-        guard let category = availableCategories.first(where: { $0.id == categoryID }) else {
-            errorMessage = "Choose a category for this transaction."
-            return
-        }
-        guard let profileID = auth.currentProfileID, !profileID.isEmpty else {
-            errorMessage = "Sign in again to add a transaction."
-            return
-        }
-        let now = LedgerDate.timestampString(from: Date())
-        let transaction = TransactionModel(
-            id: UUID().uuidString.lowercased(),
-            type: transactionType,
-            title: trimmedTitle,
-            note: "",
-            amount: parsedAmount,
-            date: date,
-            currency: account.currency,
-            accountId: account.id,
-            categoryId: category.id,
-            subcategory: nil,
-            payee: nil,
-            tags: [],
-            paymentMethod: nil,
-            attachment: nil,
-            time: nil,
-            timezone: nil,
-            createdAt: now,
-            updatedAt: now,
-            source: "manual",
-            deletedAt: nil,
-            principalAmount: nil,
-            interestAmount: nil,
-            loanId: nil,
-            transferId: nil,
-            transferToAccountId: nil,
-            relatedTransactionId: nil,
-            generation: UUID(),
-            syncUpdatedAt: Date(),
-            profileID: profileID
-        )
-        do {
-            try LedgerDataService.insertValidated(transaction, into: modelContext)
-            dismiss()
-        } catch {
-            errorMessage = "Could not save the transaction: \(error.localizedDescription)"
-        }
+        .navigationTitle(page.rawValue)
+        .searchable(text: $query, prompt: "Search \(page.rawValue.lowercased())")
+        .toolbar { AddButton(page: page, table: table, editor: $editor) }
+        .editorSheet($editor, store: store)
+        .deleteConfirmation($pendingDelete, store: store)
     }
 }

@@ -49,6 +49,10 @@
 		A10000000000000000000076 /* Sources/Models/LedgerRecords.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000070 /* Sources/Models/LedgerRecords.swift */; };
 		A10000000000000000000077 /* Sources/Models/LedgerDataService.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000071 /* Sources/Models/LedgerDataService.swift */; };
 		A10000000000000000000078 /* Sources/Sync/LedgerSnapshot.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000072 /* Sources/Sync/LedgerSnapshot.swift */; };
+		A10000000000000000000081 /* Sources/LedgerInsights.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000080 /* Sources/LedgerInsights.swift */; };
+		A10000000000000000000082 /* Sources/LedgerInsights.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000080 /* Sources/LedgerInsights.swift */; };
+		A10000000000000000000084 /* Sources/UI/LedgerSharedViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000083 /* Sources/UI/LedgerSharedViews.swift */; };
+		A10000000000000000000085 /* Sources/UI/LedgerSharedViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000083 /* Sources/UI/LedgerSharedViews.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
@@ -79,6 +83,8 @@
 		A10000000000000000000070 /* Sources/Models/LedgerRecords.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Sources/Models/LedgerRecords.swift; sourceTree = "<group>"; };
 		A10000000000000000000071 /* Sources/Models/LedgerDataService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Sources/Models/LedgerDataService.swift; sourceTree = "<group>"; };
 		A10000000000000000000072 /* Sources/Sync/LedgerSnapshot.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Sources/Sync/LedgerSnapshot.swift; sourceTree = "<group>"; };
+		A10000000000000000000080 /* Sources/LedgerInsights.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Sources/LedgerInsights.swift; sourceTree = SOURCE_ROOT; };
+		A10000000000000000000083 /* Sources/UI/LedgerSharedViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Sources/UI/LedgerSharedViews.swift; sourceTree = SOURCE_ROOT; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -116,6 +122,7 @@
 				A10000000000000000000051 /* Sources/LedgerNativeiOSApp.swift */,
 				A10000000000000000000015 /* Sources/LedgerStore.swift */,
 				A10000000000000000000017 /* Sources/LedgerViews.swift */,
+				A10000000000000000000080 /* Sources/LedgerInsights.swift */,
 				A10000000000000000000019 /* Sources/ReceiptSupport.swift */,
 				A10000000000000000000020 /* Sources/Models/LedgerModels.swift */,
 				A10000000000000000000070 /* Sources/Models/LedgerRecords.swift */,
@@ -133,6 +140,7 @@
 				A10000000000000000000034 /* Sources/Auth/AuthManager.swift */,
 				A10000000000000000000036 /* Sources/Auth/AuthView.swift */,
 				A10000000000000000000038 /* Sources/UI/CoreViews.swift */,
+				A10000000000000000000083 /* Sources/UI/LedgerSharedViews.swift */,
 				A10000000000000000000040 /* Sources/UI/iOSViews.swift */,
 				A10000000000000000000067 /* Sources/UI/iOSDashboardView.swift */,
 				A10000000000000000000007 /* Products */,
@@ -258,6 +266,7 @@
 				A10000000000000000000001 /* Sources/LedgerNativeApp.swift in Sources */,
 				A10000000000000000000014 /* Sources/LedgerStore.swift in Sources */,
 				A10000000000000000000016 /* Sources/LedgerViews.swift in Sources */,
+				A10000000000000000000081 /* Sources/LedgerInsights.swift in Sources */,
 				A10000000000000000000018 /* Sources/ReceiptSupport.swift in Sources */,
 				A10000000000000000000021 /* Sources/Models/LedgerModels.swift in Sources */,
 				A10000000000000000000073 /* Sources/Models/LedgerRecords.swift in Sources */,
@@ -268,6 +277,7 @@
 				A10000000000000000000035 /* Sources/Auth/AuthManager.swift in Sources */,
 				A10000000000000000000037 /* Sources/Auth/AuthView.swift in Sources */,
 				A10000000000000000000039 /* Sources/UI/CoreViews.swift in Sources */,
+				A10000000000000000000084 /* Sources/UI/LedgerSharedViews.swift in Sources */,
 				A10000000000000000000041 /* Sources/UI/iOSViews.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
@@ -279,6 +289,7 @@
 				A10000000000000000000052 /* Sources/LedgerNativeiOSApp.swift in Sources */,
 				A1000000000000000000005B /* Sources/LedgerStore.swift in Sources */,
 				A1000000000000000000005C /* Sources/LedgerViews.swift in Sources */,
+				A10000000000000000000082 /* Sources/LedgerInsights.swift in Sources */,
 				A1000000000000000000005D /* Sources/ReceiptSupport.swift in Sources */,
 				A1000000000000000000005E /* Sources/Models/LedgerModels.swift in Sources */,
 				A10000000000000000000076 /* Sources/Models/LedgerRecords.swift in Sources */,
@@ -289,6 +300,7 @@
 				A10000000000000000000061 /* Sources/Auth/AuthManager.swift in Sources */,
 				A10000000000000000000062 /* Sources/Auth/AuthView.swift in Sources */,
 				A10000000000000000000063 /* Sources/UI/CoreViews.swift in Sources */,
+				A10000000000000000000085 /* Sources/UI/LedgerSharedViews.swift in Sources */,
 				A10000000000000000000064 /* Sources/UI/iOSViews.swift in Sources */,
 				A10000000000000000000065 /* Sources/Receipts/ReceiptCameraView.swift in Sources */,
 				A10000000000000000000066 /* Sources/UI/iOSDashboardView.swift in Sources */,

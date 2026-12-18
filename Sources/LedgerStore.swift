@@ -28,6 +28,12 @@ final class LedgerStore: ObservableObject {
     @Published var errorMessage: String?
     @Published var profileMismatchPrompt: String?
 
+    #if os(macOS)
+    private static let savedStatus = "Saved on this Mac"
+    #else
+    private static let savedStatus = "Saved on this iPhone"
+    #endif
+
     var modelContext: ModelContext?
     var auth: AuthManager?
     private var profileID: String?
@@ -86,7 +92,7 @@ final class LedgerStore: ObservableObject {
         if let id = auth?.currentProfileID, auth?.isSignedIn == true {
             do {
                 try refreshState(profileID: id)
-                status = "Saved on this Mac"
+                status = Self.savedStatus
             } catch {
                 errorMessage = error.localizedDescription
             }
@@ -102,7 +108,7 @@ final class LedgerStore: ObservableObject {
             guard let auth else { throw LedgerError.message("Sign in is unavailable.") }
             let profileModel = try await auth.signIn(username: username, password: password)
             try refreshState(profileID: profileModel.id)
-            status = "Saved on this Mac"
+            status = Self.savedStatus
         }
     }
 
@@ -111,7 +117,7 @@ final class LedgerStore: ObservableObject {
             guard let auth else { throw LedgerError.message("Sign in is unavailable.") }
             let profileModel = try await auth.createProfile(fullName: fullName, username: username, password: password)
             try refreshState(profileID: profileModel.id)
-            status = "Saved on this Mac"
+            status = Self.savedStatus
         }
     }
 
@@ -121,7 +127,7 @@ final class LedgerStore: ObservableObject {
                 throw LedgerError.message("Sign in to Ledger again.")
             }
             try refreshState(profileID: id)
-            status = "Saved on this Mac"
+            status = Self.savedStatus
         }
     }
 
@@ -137,7 +143,7 @@ final class LedgerStore: ObservableObject {
                 context.rollback()
                 throw LedgerError.message("Could not save ledger data: \(error.localizedDescription)")
             }
-            status = "Saved on this Mac"
+            status = Self.savedStatus
         }
     }
 
@@ -491,7 +497,9 @@ final class LedgerStore: ObservableObject {
             guard profileID == id else {
                 throw LedgerError.message("The signed-in profile changed. Reload the ledger and try again.")
             }
-            var state = try LedgerStateValidator.normalizeState(tables)
+            // Integrity is checked on the result, not here, so an entry that
+            // breaks a rule can still be corrected or deleted.
+            var state = try LedgerStateValidator.normalizeRecords(tables)
             let previous = state
             try transform(&state)
             let normalized = try LedgerStateValidator.normalizeState(state)
@@ -500,9 +508,9 @@ final class LedgerStore: ObservableObject {
                 tables: stamped, previous: previous, into: context, profileID: id
             )
             try refreshState(profileID: id)
-            status = "Saved on this Mac"
+            status = Self.savedStatus
         } catch {
-            status = "Action failed"
+            status = "Last change not saved"
             errorMessage = error.localizedDescription
         }
     }

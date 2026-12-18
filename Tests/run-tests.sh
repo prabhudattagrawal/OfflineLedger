@@ -20,6 +20,7 @@ echo "Building storage/snapshot tests..."
   "$ROOT/Sources/Crypto/LedgerCrypto.swift" \
   "$ROOT/Sources/Auth/AuthManager.swift" \
   "$ROOT/Sources/LedgerStore.swift" \
+  "$ROOT/Sources/LedgerInsights.swift" \
   "$ROOT/Tests/storage_snapshot_tests.swift"
 
 echo "Running storage/snapshot tests..."

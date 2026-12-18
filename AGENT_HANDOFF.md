@@ -49,17 +49,21 @@ CloudKit mirroring is currently `.none`. The UI honestly says CloudKit sync is n
 - `Sources/LedgerNativeiOSApp.swift`
   - iOS `App`.
   - Runs startup migration and shows an alert if migration fails.
+  - Creates one `LedgerStore`, like the Mac app, and shows `iOSLedgerView` after sign-in.
 - `Sources/LedgerViews.swift`
-  - macOS root, dashboard, activity, accounts, categories, budgets, loans, investments, settings, and record editor.
-  - M8 changed money entry to decimal parsing rather than `Double`.
+  - macOS root and section layouts, settings, and file-based receipt import.
   - M8 added a profile-mismatch confirmation alert for snapshot import.
   - Stale “unlocks on other Macs” wording was replaced with device-neutral snapshot-passphrase wording.
+- `Sources/LedgerInsights.swift`
+  - Foundation-only calculations used by both apps: Overview totals, balances, budgets, activity filters, recurring posting, and option labels. Compiled into the test suite.
+- `Sources/UI/LedgerSharedViews.swift`
+  - SwiftUI used by both apps: `LedgerPage`, Overview cards, entry rows, and `NativeRecordEditor` (decimal money parsing).
 - `Sources/UI/iOSViews.swift`
-  - iOS settings, encrypted snapshot export/import, change password.
+  - iOS settings, encrypted snapshot export/import, change password, links to category rules, budget progress and balances, and data health.
   - M8 added session checks, async KDF calls, and profile-mismatch confirmation.
 - `Sources/UI/iOSDashboardView.swift`
-  - iOS dashboard and activity list.
-  - Transaction deletion is a soft delete with dependency guards and EMI principal balance restoration.
+  - `iOSLedgerView`: the owner asked for a tab bar with only Overview and Activity plus More; every other section is a link in More.
+  - All edits and deletes go through `LedgerStore`, so the soft-delete rules and guards match the Mac app.
 - `Sources/UI/CoreViews.swift`
   - Shared money formatting and `ledgerParseDecimal`.
 - `Sources/Auth/AuthView.swift`
@@ -224,7 +228,17 @@ Do not commit or push unless the user asks.
 6. `InvestmentModel.investmentUpdated` has `@Attribute(originalName: "updated")` and a default value.
 7. iOS forms save through `LedgerDataService.insertValidated(...)`; `LedgerDate.supportedRange` and `limitLedgerText` bound the inputs.
 
+## 5b. iPhone parity
+
+1. Both apps use `LedgerStore`, `LedgerInsights.swift`, and `LedgerSharedViews.swift`. Add new calculations and editor fields there, not in one app.
+2. iPhone accounts are saved through `LedgerStore`; `LedgerDataService.insertValidated(_:)` now covers only receipt transactions.
+3. `LedgerStore.mutate` checks integrity on the result only, so an old invalid row can be corrected or deleted.
+4. Still Mac-only: receipts from image or PDF files with a choice of engine (iPhone scans with the camera), and the Save now and Reload buttons (iPhone saves each change at once). The iPhone Overview lists the 10 newest entries of the month and links to Activity.
+
 ## 6. Verification status
+
+Re-run with section 5b on 2026-12-18: the test script passed with 172 checks; Mac Debug, Mac Release, and iOS simulator Debug builds succeeded; the Mac Debug app launched against an isolated home folder. On a clean iPhone 17 simulator, adding an account, category, category rule, expense, income, transfer, budget, loan, investment, and recurring entry worked, as did posting due entries, editing, deleting, the linked-account guard, search, and month switching. Archive, the Activity filters, and the receipt camera were not tried by hand.
+
 
 Re-run with the section 5a fixes on 2026-12-18: the test script passed with 160 checks; Mac Debug, Mac Release, and iOS simulator Debug builds succeeded; the app installed over existing data on the iPhone 17 simulator and launched; creating a profile, account, and transaction worked on a clean iPhone 17 simulator; the Mac Debug app launched against an isolated home folder (`CFFIXED_USER_HOME`). The Mac alert and the receipt camera were not clicked through. `build-app.sh` was not re-run.
 
