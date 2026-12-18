@@ -1,19 +1,43 @@
 import SwiftData
 import Foundation
 
+// CloudKit needs a default value or an optional type for every property and
+// does not support unique attributes. `LedgerDataService` removes duplicates.
+
+/// Fields shared by every ledger table.
+protocol LedgerRowModel: PersistentModel where ID == String {
+    var profileID: String { get set }
+    var deletedAt: String? { get }
+    var generation: UUID { get }
+    /// When the row last changed, for choosing between two copies.
+    var changedAt: Date { get }
+    var syncUpdatedAt: Date { get }
+}
+
+extension LedgerRowModel {
+    var changedAt: Date { syncUpdatedAt }
+}
+
+extension TransactionModel {
+    var changedAt: Date { LedgerDate.timestamp(from: updatedAt) ?? syncUpdatedAt }
+}
+
 // MARK: - Profile
 
 @Model
 final class ProfileModel: LedgerProfile {
-    @Attribute(.unique) var id: String
-    var fullName: String
-    var username: String
-    var usernameKey: String
-    var createdAt: String
-    var passwordHash: String
-    var generation: UUID
-    var updatedAt: Date
-    var syncUpdatedAt: Date
+    var id: String = ""
+    var fullName: String = ""
+    var username: String = ""
+    var usernameKey: String = ""
+    var createdAt: String = ""
+    var passwordHash: String = ""
+    var generation: UUID = UUID()
+    var updatedAt: Date = Date.now
+    var syncUpdatedAt: Date = Date.now
+    /// Set when this profile was combined into another one. The record stays
+    /// so rows that arrive later from another device can follow it.
+    var mergedIntoProfileID: String = ""
 
     init(id: String, fullName: String, username: String, usernameKey: String,
          createdAt: String, passwordHash: String, generation: UUID = UUID(), updatedAt: Date = .now, syncUpdatedAt: Date = .now) {
@@ -32,25 +56,25 @@ final class ProfileModel: LedgerProfile {
 // MARK: - Transaction
 
 @Model
-final class TransactionModel: LedgerTransaction {
-    var id: String
-    var type: String
-    var title: String
-    var note: String
-    var amount: Decimal
-    var date: Date
-    var currency: String
-    var accountId: String
+final class TransactionModel: LedgerTransaction, LedgerRowModel {
+    var id: String = ""
+    var type: String = ""
+    var title: String = ""
+    var note: String = ""
+    var amount: Decimal = 0
+    var date: Date = Date.now
+    var currency: String = ""
+    var accountId: String = ""
     var categoryId: String?
     var subcategory: String?
     var payee: String?
-    var tags: [String]
+    var tags: [String] = []
     var paymentMethod: String?
     var attachment: String?
     var time: String?
     var timezone: String?
-    var createdAt: String
-    var updatedAt: String
+    var createdAt: String = ""
+    var updatedAt: String = ""
     var source: String?
     var deletedAt: String?
     var principalAmount: Decimal?
@@ -59,8 +83,8 @@ final class TransactionModel: LedgerTransaction {
     var transferId: String?
     var transferToAccountId: String?
     var relatedTransactionId: String?
-    var generation: UUID
-    var syncUpdatedAt: Date
+    var generation: UUID = UUID()
+    var syncUpdatedAt: Date = Date.now
     var profileID: String = ""
 
     init(id: String, type: String, title: String, note: String, amount: Decimal,
@@ -107,18 +131,19 @@ final class TransactionModel: LedgerTransaction {
 // MARK: - Account
 
 @Model
-final class AccountModel: LedgerAccount {
-    var id: String
-    var name: String
-    var type: String
-    var currency: String
-    var openingBalance: Decimal
-    var openingDate: Date
-    var includeInNetWorth: Bool
-    var archived: Bool
-    var sortOrder: Int64
-    var generation: UUID
-    var syncUpdatedAt: Date
+final class AccountModel: LedgerAccount, LedgerRowModel {
+    var id: String = ""
+    var name: String = ""
+    var type: String = ""
+    var currency: String = ""
+    var openingBalance: Decimal = 0
+    var openingDate: Date = Date.now
+    var includeInNetWorth: Bool = true
+    var archived: Bool = false
+    var sortOrder: Int64 = 0
+    var generation: UUID = UUID()
+    var syncUpdatedAt: Date = Date.now
+    var deletedAt: String?
     var profileID: String = ""
 
     init(id: String, name: String, type: String, currency: String, openingBalance: Decimal,
@@ -143,14 +168,15 @@ final class AccountModel: LedgerAccount {
 // MARK: - Category
 
 @Model
-final class CategoryModel: LedgerCategory {
-    var id: String
-    var name: String
-    var type: String
-    var archived: Bool
-    var sortOrder: Int64
-    var generation: UUID
-    var syncUpdatedAt: Date
+final class CategoryModel: LedgerCategory, LedgerRowModel {
+    var id: String = ""
+    var name: String = ""
+    var type: String = ""
+    var archived: Bool = false
+    var sortOrder: Int64 = 0
+    var generation: UUID = UUID()
+    var syncUpdatedAt: Date = Date.now
+    var deletedAt: String?
     var profileID: String = ""
 
     init(id: String, name: String, type: String, archived: Bool = false,
@@ -170,15 +196,16 @@ final class CategoryModel: LedgerCategory {
 // MARK: - CategoryRule
 
 @Model
-final class CategoryRuleModel: LedgerCategoryRule {
-    var id: String
-    var pattern: String
-    var matchType: String
-    var categoryId: String
-    var priority: Int
-    var enabled: Bool
-    var generation: UUID
-    var syncUpdatedAt: Date
+final class CategoryRuleModel: LedgerCategoryRule, LedgerRowModel {
+    var id: String = ""
+    var pattern: String = ""
+    var matchType: String = ""
+    var categoryId: String = ""
+    var priority: Int = 0
+    var enabled: Bool = true
+    var generation: UUID = UUID()
+    var syncUpdatedAt: Date = Date.now
+    var deletedAt: String?
     var profileID: String = ""
 
     init(id: String, pattern: String, matchType: String, categoryId: String,
@@ -199,15 +226,16 @@ final class CategoryRuleModel: LedgerCategoryRule {
 // MARK: - Budget
 
 @Model
-final class BudgetModel: LedgerBudget {
-    var id: String
-    var period: String
-    var categoryId: String
-    var amount: Decimal
-    var rollover: Bool
-    var alertThresholds: [Int]
-    var generation: UUID
-    var syncUpdatedAt: Date
+final class BudgetModel: LedgerBudget, LedgerRowModel {
+    var id: String = ""
+    var period: String = ""
+    var categoryId: String = ""
+    var amount: Decimal = 0
+    var rollover: Bool = false
+    var alertThresholds: [Int] = []
+    var generation: UUID = UUID()
+    var syncUpdatedAt: Date = Date.now
+    var deletedAt: String?
     var profileID: String = ""
 
     init(id: String, period: String, categoryId: String, amount: Decimal,
@@ -228,19 +256,20 @@ final class BudgetModel: LedgerBudget {
 // MARK: - Emi
 
 @Model
-final class EmiModel: LedgerEmi {
-    var id: String
-    var name: String
-    var lender: String
-    var emi: Decimal
-    var balance: Decimal
-    var dueDay: Int
-    var rate: Double
-    var original: Decimal
-    var tenureMonths: Int
-    var accountId: String
-    var generation: UUID
-    var syncUpdatedAt: Date
+final class EmiModel: LedgerEmi, LedgerRowModel {
+    var id: String = ""
+    var name: String = ""
+    var lender: String = ""
+    var emi: Decimal = 0
+    var balance: Decimal = 0
+    var dueDay: Int = 0
+    var rate: Double = 0
+    var original: Decimal = 0
+    var tenureMonths: Int = 0
+    var accountId: String = ""
+    var generation: UUID = UUID()
+    var syncUpdatedAt: Date = Date.now
+    var deletedAt: String?
     var profileID: String = ""
 
     init(id: String, name: String, lender: String, emi: Decimal, balance: Decimal,
@@ -266,27 +295,32 @@ final class EmiModel: LedgerEmi {
 // MARK: - Investment
 
 @Model
-final class InvestmentModel: LedgerInvestment {
-    var id: String
-    var type: String
-    var title: String
-    var name: String
-    var category: String
-    var kind: String
-    var units: Double
-    var cost: Decimal
-    var value: Decimal
-    var amount: Decimal
-    var date: Date
+final class InvestmentModel: LedgerInvestment, LedgerRowModel {
+    var id: String = ""
+    var type: String = ""
+    var title: String = ""
+    var name: String = ""
+    var category: String = ""
+    var kind: String = ""
+    var units: Double = 0
+    var cost: Decimal = 0
+    var value: Decimal = 0
+    var amount: Decimal = 0
+    var date: Date = Date.now
     // SwiftData's generated persistence code crashes for a property named
     // `updated`; the snapshot row key remains `updated` for compatibility.
     // `originalName` lets stores created before the rename migrate in place.
     @Attribute(originalName: "updated") var investmentUpdated: String = ""
+    // Stores written by the first 1.4.8 build used the new name without a
+    // rename hint, so migration puts their value here instead.
+    // `migrateLocalDataIfNeeded` moves it to `investmentUpdated`.
+    @Attribute(originalName: "investmentUpdated") var migratedUpdated: String = ""
     var note: String?
-    var accountId: String
+    var accountId: String = ""
     var transferId: String?
-    var generation: UUID
-    var syncUpdatedAt: Date
+    var generation: UUID = UUID()
+    var syncUpdatedAt: Date = Date.now
+    var deletedAt: String?
     var profileID: String = ""
 
     init(id: String, type: String, title: String, name: String, category: String,
@@ -318,23 +352,24 @@ final class InvestmentModel: LedgerInvestment {
 // MARK: - Recurring
 
 @Model
-final class RecurringModel: LedgerRecurring {
-    var id: String
-    var title: String
-    var type: String
-    var categoryId: String
-    var accountId: String
-    var amount: Decimal
-    var frequency: String
-    var interval: Int
-    var dueDay: Int
-    var startDate: Date
+final class RecurringModel: LedgerRecurring, LedgerRowModel {
+    var id: String = ""
+    var title: String = ""
+    var type: String = ""
+    var categoryId: String = ""
+    var accountId: String = ""
+    var amount: Decimal = 0
+    var frequency: String = ""
+    var interval: Int = 0
+    var dueDay: Int = 0
+    var startDate: Date = Date.now
     var endDate: Date?
-    var enabled: Bool
+    var enabled: Bool = true
     var lastPostedDate: Date?
     var note: String?
-    var generation: UUID
-    var syncUpdatedAt: Date
+    var generation: UUID = UUID()
+    var syncUpdatedAt: Date = Date.now
+    var deletedAt: String?
     var profileID: String = ""
 
     init(id: String, title: String, type: String, categoryId: String, accountId: String,
@@ -423,6 +458,9 @@ enum LedgerModelContainer {
                 name: item.name,
                 type: item.type,
                 sortOrder: Int64(index),
+                // Starter rows count as oldest, so a device that adds them
+                // later cannot undo a rename or delete made on another one.
+                syncUpdatedAt: Date(timeIntervalSince1970: 0),
                 profileID: profileID
             ))
         }

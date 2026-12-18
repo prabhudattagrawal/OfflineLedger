@@ -217,24 +217,41 @@ final class AuthManager: ObservableObject {
         } catch {
             throw AuthError.unknown("Could not read the profile store: \(error.localizedDescription)")
         }
-        guard let profile = matches.first else {
+        let candidates = matches.filter { $0.mergedIntoProfileID.isEmpty }
+        guard !candidates.isEmpty else {
             recordFailure(usernameKey: usernameKey)
             throw AuthError.userNotFound
         }
 
-        // Verify password (off main actor to avoid UI freeze)
-        let storedHash = profile.passwordHash
-        if !storedHash.isEmpty {
+        // Two devices can each create a profile with this username before they
+        // sync. Combine only those this password opens, so that nobody else's
+        // data is ever exposed.
+        let open = candidates.filter { $0.passwordHash.isEmpty }
+        let protected = candidates.filter { !$0.passwordHash.isEmpty }
+        var unlocked: [ProfileModel] = []
+        for profile in protected {
+            // Verify off the main actor to avoid a UI freeze.
+            let storedHash = profile.passwordHash
             let verified = await Task.detached(priority: .userInitiated) {
                 AuthPassword.verify(password, against: storedHash)
             }.value
-            if !verified {
-                recordFailure(usernameKey: usernameKey)
-                throw AuthError.wrongPassword
-            }
+            if verified { unlocked.append(profile) }
+        }
+        if !unlocked.isEmpty || protected.isEmpty || password.isEmpty {
+            unlocked += open
+        }
+        guard !unlocked.isEmpty else {
+            recordFailure(usernameKey: usernameKey)
+            throw AuthError.wrongPassword
         }
 
-        // Success
+        let profile: ProfileModel
+        do {
+            profile = try LedgerDataService.mergeProfiles(unlocked, in: context)
+        } catch {
+            context.rollback()
+            throw AuthError.unknown("Could not combine profiles with this username: \(error.localizedDescription)")
+        }
         resetFailures(usernameKey: usernameKey)
         beginSession(for: profile.id)
         return profile
@@ -260,7 +277,7 @@ final class AuthManager: ObservableObject {
         } catch {
             throw AuthError.unknown("Could not read the profile store: \(error.localizedDescription)")
         }
-        guard existing.isEmpty else {
+        guard existing.allSatisfy({ !$0.mergedIntoProfileID.isEmpty }) else {
             throw AuthError.usernameTaken
         }
 

@@ -84,22 +84,24 @@ CloudKit mirroring is currently `.none`. The UI honestly says CloudKit sync is n
   - Snapshot payloads encode money as decimal strings; numeric JSON is accepted only as a legacy compatibility path and only for tiny binary-fraction noise.
   - Whole-number parsing stays strictly below `Double(Int.max)` so `Int(...)` cannot trap.
   - Category rules support `contains`, `startsWith`, and validated `regex`.
+- `Sources/Models/LedgerReconciler.swift`
+  - Pure function that repairs one profile's rows after data from two devices is combined (section 5c).
 - `Sources/Models/LedgerDataService.swift`
   - SwiftData bridge: load tables, export/import snapshots, persist diffs, legacy migration.
-  - `loadTables` includes soft-deleted transaction tombstones so snapshots and merges do not lose deletion state.
+  - `loadTables` includes tombstones from every table so snapshots and merges do not lose deletion state.
   - `persist` wraps the whole diff in rollback protection.
   - Migration assigns legacy empty-`profileID` rows to the oldest profile, seeds default categories once, and repairs legacy uncategorized or wrongly categorized transactions.
   - Row metadata `updatedAt` comes from each model’s `syncUpdatedAt` for all non-transaction tables; transactions use their `updatedAt` string.
 - `Sources/LedgerStore.swift`
   - macOS/UI-facing store facade.
-  - `rows(_:)` hides soft-deleted transactions from UI calculations while internal state keeps tombstones.
+  - `rows(_:)` hides tombstones in every table from UI calculations while internal state keeps tombstones.
   - Mutations stamp `updatedAt` only on added or content-changed rows.
   - Export/import use async snapshot APIs so PBKDF2 does not run on the main actor.
   - Snapshot import checks profile identity and can ask the user to confirm a cross-profile import.
 - `Sources/Sync/LedgerSnapshot.swift`
   - Encrypted snapshot envelope and deterministic merge.
   - Envelope format: `LEDGER-ENC-1`.
-  - Payload format: `offlineledger-snapshot`, version 1.
+  - Payload format: `offlineledger-snapshot`, version 1, or 2 when a table other than transactions has tombstones. Both can be read.
   - KDF: PBKDF2-SHA256, fixed 310,000 iterations.
   - AES-256-GCM; the sealed ciphertext includes the GCM tag.
   - AAD: `offlineledger-snapshot-v1`.
@@ -180,7 +182,7 @@ Inner payload JSON:
 
 Money fields are serialized as decimal strings. This avoids JSON binary-fraction artifacts such as `8.03 -> 8.029999999999999`. Numeric values from older payloads are tolerated only when they differ from a 2-decimal value by sub-micro-unit noise.
 
-The snapshot includes soft-deleted transactions as tombstones. UI layers hide tombstones, but persistence and merge keep them. This preserves dependencies such as refunds referencing an original expense and transfer fees referencing a transfer.
+The snapshot includes soft-deleted rows from every table as tombstones. Payload version 2 marks tombstones outside transactions, because older builds would show them as normal rows. UI layers hide tombstones, but persistence and merge keep them. This preserves dependencies such as refunds referencing an original expense and transfer fees referencing a transfer.
 
 Cross-profile import behavior:
 
@@ -235,7 +237,24 @@ Do not commit or push unless the user asks.
 3. `LedgerStore.mutate` checks integrity on the result only, so an old invalid row can be corrected or deleted.
 4. Still Mac-only: receipts from image or PDF files with a choice of engine (iPhone scans with the camera), and the Save now and Reload buttons (iPhone saves each change at once). The iPhone Overview lists the 10 newest entries of the month and links to Activity.
 
+## 5c. iCloud data preparation
+
+CloudKit is still off (`cloudKitDatabase: .none`). Signing and entitlements are unchanged.
+
+1. Models have no unique attributes, and every property is optional or has a default. A test checks this against the generated Core Data model. Keep it true for new properties.
+2. `migrateLocalDataIfNeeded` runs at startup and on `LedgerStore.load()`. It moves rows to the right profile, keeps one copy per (profile, ID), seeds categories, then runs `LedgerStateReconciler`. For copies, the newest wins, then a tombstone, then the larger `generation`.
+3. `LedgerStateReconciler` must give the same result on every device, in any order. It merges categories by type and name (a `default-` ID wins, then the smallest ID) and rewrites references, keeps the newest budget per month and category, and restores a deleted account, loan, or category that a live row still uses. Merging does not change `updatedAt` on the rewritten rows, so a newer edit from another device still wins.
+4. Every table has `deletedAt`. `LedgerStore.delete` writes a tombstone; validation and delete guards count live rows only.
+5. Starter categories are seeded with `syncUpdatedAt` at the epoch, so seeding a second device cannot undo a rename or delete.
+6. Profiles with the same username are combined in `AuthManager.signIn`, not at load, and only if the password opens them (or they have none). Combining at load could expose one person's data under another's password. The combined profile stays with `mergedIntoProfileID` set, so rows that arrive later follow it.
+7. `InvestmentModel.migratedUpdated` exists only for migration. 1.4.8 stores use the name `investmentUpdated` without a rename hint, and SwiftData puts their value there. Do not remove it or the `originalName` hints.
+8. `Tests/fixtures/LedgerStore-1.4.8.store` was written by the `f51c46c` build with invented data. Tests open a copy.
+
+Still needed when CloudKit is turned on: a paid team, the iCloud container, entitlements and signing (ask the user first); `cloudKitDatabase` set to the container; running `LedgerStore.load()` on remote changes; handling a signed-in profile that another device combines; deploying the CloudKit schema; removing very old tombstones; and deciding whether to delete `CloudKitSync.swift`, whose mapping lacks the new fields.
+
 ## 6. Verification status
+
+Re-run with section 5c on 2026-12-18: the test script passed with 208 checks, three times in a row; Mac Debug, Mac Release, and iOS simulator Debug builds succeeded. The Mac app (isolated home folder) and the iPhone app (clean iPhone 17 simulator) each opened a copy of the 1.4.8 fixture, kept its data, and merged its duplicate category. Signing in on the simulator showed the right totals. Syncing through iCloud itself is untested.
 
 Re-run with section 5b on 2026-12-18: the test script passed with 172 checks; Mac Debug, Mac Release, and iOS simulator Debug builds succeeded; the Mac Debug app launched against an isolated home folder. On a clean iPhone 17 simulator, adding an account, category, category rule, expense, income, transfer, budget, loan, investment, and recurring entry worked, as did posting due entries, editing, deleting, the linked-account guard, search, and month switching. Archive, the Activity filters, and the receipt camera were not tried by hand.
 
@@ -321,7 +340,7 @@ Then install/launch through Xcode, `devicectl`, or the user’s preferred flow. 
 - The standalone test suite does not directly exercise a SwiftData save failure rollback path because injecting a fetch/save failure is awkward. The code path is wrapped in rollback protection.
 - Transaction dates are date-only by design; a separate optional `time` field exists. Account opening dates, investment dates, and recurring dates are also date-only.
 - The `InvestmentModel` property rename migrates in place. The test suite covers on-disk stores with the M7 (`updated`) and M8 (`investmentUpdated`) schemas. There is no legacy Parquet migration.
-- Only transactions have tombstones. Deleted accounts, categories, rules, budgets, loans, investments, and recurring items can still return from a snapshot that contains them.
+- Tombstones are never removed, so a ledger keeps a small record of everything deleted.
 - The seven reviewer findings against M8 are fixed (section 5a).
 - The ignored local vault at `OfflineLedger-Vault/` contains compact TSV indexes. Its advertised source file `OfflineLedger-Vault/version-feature-graph.json` is absent, so `OfflineLedger-Vault/graph/generate.py` cannot currently regenerate the indexes. The TSV files were updated manually for M8; keep them consistent by hand until the JSON source is restored.
 

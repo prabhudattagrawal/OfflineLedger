@@ -1,3 +1,5 @@
+import CoreData
+import CryptoKit
 import Foundation
 import SQLite3
 import SwiftData
@@ -218,8 +220,291 @@ private func migratedInvestments<M: PersistentModel>(
     let current = try ModelContainer(for: schema, configurations: [
         ModelConfiguration(schema: schema, url: url, allowsSave: true, cloudKitDatabase: .none),
     ])
+    try LedgerDataService.migrateLocalDataIfNeeded(in: current.mainContext)
     let tables = try LedgerDataService.loadTables(from: current.mainContext, profileID: "p1")
     return tableRows(tables, "investments")
+}
+
+// MARK: - iCloud preparation
+
+@MainActor
+private func signedInStore(_ username: String) async throws -> (LedgerStore, AuthManager, ModelContext, ModelContainer) {
+    let container = try LedgerModelContainer.makeInMemoryContainer()
+    let auth = AuthManager()
+    auth.modelContext = container.mainContext
+    _ = try await auth.createProfile(fullName: username, username: username, password: "")
+    let store = LedgerStore()
+    store.configure(modelContext: container.mainContext, auth: auth)
+    await store.startup()
+    return (store, auth, container.mainContext, container)
+}
+
+/// Opens a copy of a store written by the released 1.4.8 code (f51c46c).
+@MainActor
+private func oldStoreTest() async throws {
+    let directory = FileManager.default.temporaryDirectory
+        .appendingPathComponent("offlineledger-fixture-\(UUID().uuidString)", isDirectory: true)
+    try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let url = directory.appendingPathComponent("LedgerStore.store")
+    let fixtures = URL(fileURLWithPath: CommandLine.arguments.dropFirst().first ?? "Tests/fixtures")
+    try FileManager.default.copyItem(at: fixtures.appendingPathComponent("LedgerStore-1.4.8.store"), to: url)
+
+    let schema = LedgerModelContainer.schema
+    let container = try ModelContainer(for: schema, configurations: [
+        ModelConfiguration(schema: schema, url: url, allowsSave: true, cloudKitDatabase: .none),
+    ])
+    let context = container.mainContext
+    let auth = AuthManager()
+    auth.modelContext = context
+    let store = LedgerStore()
+    store.configure(modelContext: context, auth: auth)
+    await store.startup()
+    await store.signIn(username: "fixture", password: "")
+    let counts = LedgerSchema.tables.map { store.rows($0).count }
+    check(store.signedIn && counts == [2, 1, 12, 1, 1, 1, 1, 1], "a 1.4.8 store opens with every record")
+    let account = store.rows("accounts").first ?? [:]
+    let holding = store.rows("investments").first ?? [:]
+    let first = store.rows("transactions").first { string($0["id"]) == "t1" } ?? [:]
+    check((account["openingBalance"] as? NSDecimalNumber)?.decimalValue == Decimal(string: "1234.56")
+            && (first["amount"] as? NSDecimalNumber)?.decimalValue == Decimal(string: "8.03")
+            && (first["tags"] as? [String]) == ["one", "two"]
+            && string(holding["updated"]) == "2026-12-01",
+          "a 1.4.8 store keeps money, tags and investment dates")
+    check(tableRows(store.tables, "transactions").contains {
+        string($0["id"]) == "t3" && LedgerStateValidator.isTombstone($0)
+    }, "a 1.4.8 store keeps deleted entries deleted")
+    let moved = store.rows("transactions").first { string($0["id"]) == "t2" } ?? [:]
+    check(string(moved["categoryId"]) == "default-groceries"
+            && string(store.rows("budgets").first?["categoryId"]) == "default-groceries"
+            && string(store.rows("categoryRules").first?["categoryId"]) == "default-groceries",
+          "a duplicate starter category is merged and its records move")
+    await store.upsert(.accounts, record: accountRow(id: "a2", name: "New"))
+    check(store.errorMessage == nil && store.rows("accounts").count == 2, "an upgraded store saves changes")
+}
+
+@MainActor
+private func duplicateCopyTest() async throws {
+    let (store, auth, context, container) = try await signedInStore("copies")
+    defer { _ = container }
+    let profileID = auth.currentProfileID ?? ""
+    func account(_ name: String, at time: TimeInterval, deleted: Bool = false, id: String = "a1") {
+        let row = AccountModel(id: id, name: name, type: "cash", currency: "INR", openingBalance: 1,
+                               openingDate: LedgerDate.date(from: "2026-12-01")!,
+                               syncUpdatedAt: Date(timeIntervalSince1970: time), profileID: profileID)
+        row.deletedAt = deleted ? "2026-12-01T00:00:00Z" : nil
+        context.insert(row)
+    }
+    account("Older", at: 100)
+    account("Newest", at: 300)
+    account("Middle", at: 200)
+    account("Live", at: 100, id: "a2")
+    account("Deleted", at: 100, deleted: true, id: "a2")
+    // The profile itself arrives twice, with a newer name.
+    context.insert(ProfileModel(id: profileID, fullName: "Renamed", username: "copies", usernameKey: "copies",
+                                createdAt: "2026-12-18", passwordHash: "",
+                                updatedAt: .now.addingTimeInterval(60)))
+    try context.save()
+    await store.load()
+    check(store.errorMessage == nil && store.rows("accounts").map { string($0["name"]) } == ["Newest"]
+            && tableRows(store.tables, "accounts").count == 2,
+          "one copy of each record is kept: the newest, or the deletion on a tie")
+    check(try context.fetchCount(FetchDescriptor<ProfileModel>()) == 1
+            && string(store.profile?["fullName"]) == "Renamed", "one copy of each profile is kept")
+
+    // A starter category deleted here stays deleted when another device adds it.
+    await store.delete(.categories, id: "default-health")
+    context.insert(CategoryModel(id: "default-health", name: "Health", type: "expense",
+                                 syncUpdatedAt: Date(timeIntervalSince1970: 0), profileID: profileID))
+    try context.save()
+    await store.load()
+    check(store.rows("categories").count == 11, "newly added starter categories do not undo a deletion")
+}
+
+@MainActor
+private func sameUsernameTest() async throws {
+    let container = try LedgerModelContainer.makeInMemoryContainer()
+    let context = container.mainContext
+    let auth = AuthManager()
+    auth.modelContext = context
+    func addProfile(_ id: String, _ username: String, created: String, password: String) throws {
+        context.insert(ProfileModel(id: id, fullName: id, username: username, usernameKey: username,
+                                    createdAt: created, passwordHash: password.isEmpty ? "" : try AuthPassword.hash(password)))
+        try LedgerModelContainer.ensureDefaultCategories(for: id, in: context)
+        addAccount(id + "-account", to: id)
+        try context.save()
+    }
+    func addAccount(_ id: String, to profileID: String) {
+        context.insert(AccountModel(id: id, name: id, type: "cash", currency: "INR", openingBalance: 1,
+                                    openingDate: LedgerDate.date(from: "2026-12-01")!, profileID: profileID))
+    }
+    func accounts(_ id: String) throws -> Set<String> {
+        Set(tableRows(try LedgerDataService.loadTables(from: context, profileID: id), "accounts").map { string($0["id"]) })
+    }
+    defer { UserDefaults.standard.removeObject(forKey: AuthManager.loginLockoutDefaultsKey) }
+
+    try addProfile("phone", "same", created: "2026-12-02T10:00:00Z", password: "password123")
+    try addProfile("mac", "same", created: "2026-12-01T10:00:00Z", password: "password123")
+    let merged = try await auth.signIn(username: "same", password: "password123")
+    let mergedCategories = tableRows(try LedgerDataService.loadTables(from: context, profileID: "mac"), "categories")
+    check(try merged.id == "mac" && accounts("mac") == ["mac-account", "phone-account"]
+            && accounts("phone").isEmpty && mergedCategories.count == 12,
+          "profiles with the same username and password are combined at sign-in")
+    addAccount("late", to: "phone")
+    try context.save()
+    try LedgerDataService.migrateLocalDataIfNeeded(in: context)
+    check(try accounts("mac").contains("late"), "rows that arrive later follow the combined profile")
+    let again = try await auth.signIn(username: "same", password: "password123")
+    check(again.id == "mac", "the combined profile still signs in")
+
+    try addProfile("one", "split", created: "2026-12-01", password: "password-one")
+    try addProfile("two", "split", created: "2026-12-02", password: "password-two")
+    let second = try await auth.signIn(username: "split", password: "password-two")
+    check(try second.id == "two" && accounts("two") == ["two-account"] && accounts("one") == ["one-account"],
+          "profiles with different passwords are never combined")
+
+    try addProfile("open", "mixed", created: "2026-12-01", password: "")
+    try addProfile("locked", "mixed", created: "2026-12-02", password: "password123")
+    var rejected = false
+    do { _ = try await auth.signIn(username: "mixed", password: "wrong-password") } catch { rejected = true }
+    check(try rejected && accounts("open") == ["open-account"], "a wrong password opens neither profile")
+    let mixed = try await auth.signIn(username: "mixed", password: "password123")
+    check(try mixed.id == "open" && !mixed.passwordHash.isEmpty && accounts("open").count == 2,
+          "combining with an open profile keeps the password")
+}
+
+@MainActor
+private func softDeleteTest() async throws {
+    let (store, auth, context, container) = try await signedInStore("deletes")
+    defer { _ = container }
+    let profileID = auth.currentProfileID ?? ""
+    let food = "default-food-dining"
+    await store.upsert(.accounts, record: accountRow(id: "a1", name: "Cash"))
+    await store.upsert(.categories, record: categoryRow(id: "pets", name: "Pets"))
+    let records: [(LedgerTable, [String: Any])] = [
+        (.categoryRules, ["id": "r1", "pattern": "vet", "matchType": "contains", "categoryId": food,
+                          "priority": 1, "enabled": true]),
+        (.budgets, ["id": "b1", "period": "2026-12", "categoryId": food, "amount": 400,
+                    "rollover": false, "alertThresholds": [80]]),
+        (.emis, ["id": "l1", "name": "Loan", "lender": "Bank", "emi": 500, "balance": 100, "dueDay": 5,
+                 "rate": 9.5, "original": 120, "tenureMonths": 24, "accountId": "a1"]),
+        (.investments, ["id": "i1", "type": "investment", "title": "Fund", "name": "Fund", "category": "Fund",
+                        "kind": "Fund", "units": 1, "cost": 10, "value": 11, "amount": 10, "date": "2026-12-01",
+                        "updated": "2026-12-01", "accountId": "a1"]),
+        (.recurring, ["id": "q1", "title": "Rent", "type": "expense", "categoryId": food, "accountId": "a1",
+                      "amount": 10, "frequency": "monthly", "interval": 1, "dueDay": 1,
+                      "startDate": "2026-12-01", "enabled": true]),
+    ]
+    for (table, record) in records { await store.upsert(table, record: record) }
+    check(store.errorMessage == nil, "soft-delete fixture saves")
+    func export() throws -> Data {
+        try LedgerDataService.exportSnapshot(from: context, profileID: profileID, passphrase: "passphrase")
+    }
+    func payloadVersion(_ data: Data) throws -> Int? {
+        let envelope = try JSONSerialization.jsonObject(with: data) as? [String: Any] ?? [:]
+        let key = try LedgerCrypto.deriveKEK(
+            password: "passphrase", salt: Data(base64Encoded: string(envelope["salt"])) ?? Data(),
+            iterations: LedgerSnapshot.iterations)
+        let sealed = Data(base64Encoded: string(envelope["ciphertext"])) ?? Data()
+        let plain = try LedgerCrypto.decrypt(sealed, with: key, aad: LedgerSnapshot.aad)
+        return (try JSONSerialization.jsonObject(with: plain) as? [String: Any])?["version"] as? Int
+    }
+    let before = try export()
+    check(try payloadVersion(before) == 1, "a snapshot without new deletions still opens in older versions")
+
+    await store.delete(.accounts, id: "a1")
+    check(store.errorMessage?.contains("linked") == true, "a linked account still cannot be deleted")
+    for (table, record) in records { await store.delete(table, id: string(record["id"])) }
+    check(store.errorMessage == nil, "records in every table can be deleted")
+    await store.delete(.categories, id: "pets")
+    await store.delete(.accounts, id: "a1")
+    let deleted = records.map { ($0.0, string($0.1["id"])) } + [(.categories, "pets"), (.accounts, "a1")]
+    func allDeleted(_ store: LedgerStore) -> Bool {
+        deleted.allSatisfy { table, id in
+            !store.rows(table.rawValue).contains { string($0["id"]) == id }
+                && tableRows(store.tables, table.rawValue).contains {
+                    string($0["id"]) == id && LedgerStateValidator.isTombstone($0)
+                }
+        }
+    }
+    check(store.errorMessage == nil && allDeleted(store), "every table hides deleted records and keeps the deletion")
+    await store.delete(.budgets, id: "b1")
+    check(store.errorMessage == "Entry not found.", "a record cannot be deleted twice")
+
+    _ = await store.importSnapshot(data: before, filename: "old", passphrase: "passphrase")
+    check(store.errorMessage == nil && allDeleted(store), "an older snapshot brings nothing back")
+    let after = try export()
+    check(try payloadVersion(after) == 2, "a snapshot with new deletions is marked as version 2")
+    let (phone, _, _, phoneContainer) = try await signedInStore("phone")
+    defer { _ = phoneContainer }
+    for data in [before, after] {
+        _ = await phone.importSnapshot(data: data, filename: "x", passphrase: "passphrase", allowProfileMismatch: true)
+    }
+    check(phone.errorMessage == nil && allDeleted(phone), "deletions in every table reach the other device")
+
+    // The same name and month can be used again after a deletion.
+    await store.upsert(.categories, record: categoryRow(id: "pets-2", name: "Pets"))
+    await store.upsert(.budgets, record: ["id": "b2", "period": "2026-12", "categoryId": food, "amount": 500,
+                                          "rollover": false, "alertThresholds": [Int]()])
+    check(store.errorMessage == nil, "a deleted name or budget month can be used again")
+    _ = await phone.importSnapshot(data: before, filename: "x", passphrase: "passphrase", allowProfileMismatch: true)
+    _ = await phone.importSnapshot(data: try export(), filename: "x", passphrase: "passphrase",
+                                   allowProfileMismatch: true)
+    check(phone.errorMessage == nil && phone.rows("budgets").map { string($0["id"]) } == ["b2"]
+            && phone.rows("categories").contains { string($0["id"]) == "pets-2" },
+          "a replacement reaches the other device")
+
+    // Posting recurring entries must not drop recurring items deleted earlier.
+    await store.upsert(.accounts, record: accountRow(id: "a3", name: "Bank"))
+    await store.upsert(.recurring, record: ["id": "q2", "title": "Gym", "type": "expense", "categoryId": food,
+                                            "accountId": "a3", "amount": 10, "frequency": "yearly", "interval": 1,
+                                            "dueDay": 1, "startDate": "2026-12-01", "enabled": true])
+    let posted = await store.postDueRecurring()
+    check(posted == 1 && allDeleted(store), "posting recurring entries keeps deleted ones deleted")
+    await store.delete(.accounts, id: "a3")
+    check(store.errorMessage?.contains("linked") == true, "an account used by a recurring item cannot be deleted")
+}
+
+private func reconcileTest() throws {
+    var state = try LedgerStateValidator.normalizeState(rawState())
+    let old = "2026-12-01T00:00:00Z", new = "2026-12-02T00:00:00Z"
+    func category(_ id: String, _ name: String, deleted: Bool = false) -> [String: Any] {
+        categoryRow(id: id, name: name).merging(["updatedAt": old, "deletedAt": deleted ? new : NSNull()]) { $1 }
+    }
+    state["accounts"] = [accountRow().merging(["deletedAt": new, "updatedAt": new]) { $1 }]
+    state["categories"] = [
+        category("b-food", "Food"), category("default-food-dining", " FOOD "), category("a-food", "food"),
+        category("gone-food", "Food", deleted: true), category("travel", "Travel", deleted: true),
+    ]
+    state["transactions"] = [
+        transactionRow(id: "t1", categoryId: "a-food"), transactionRow(id: "t2", categoryId: "gone-food"),
+        transactionRow(id: "t3", categoryId: "travel"),
+    ]
+    func budget(_ id: String, _ category: String, _ stamp: String) -> [String: Any] {
+        ["id": id, "period": "2026-12", "categoryId": category, "amount": 100, "rollover": false,
+         "alertThresholds": [Int](), "updatedAt": stamp]
+    }
+    state["budgets"] = [budget("x1", "a-food", old), budget("x2", "b-food", new)]
+
+    let now = Date(timeIntervalSince1970: 1_800_000_000)
+    let result = LedgerStateReconciler.reconcile(state, now: now)
+    func live(_ table: String) -> Set<String> {
+        Set(tableRows(result, table).filter { !LedgerStateValidator.isTombstone($0) }.map { string($0["id"]) })
+    }
+    check(live("categories") == ["default-food-dining", "travel"], "duplicate categories merge into the starter one")
+    check(tableRows(result, "transactions").map { string($0["categoryId"]) }
+            == ["default-food-dining", "default-food-dining", "travel"],
+          "entries move from merged and deleted duplicates to the kept category")
+    check(live("accounts") == ["acc1"], "an account deleted elsewhere returns while entries still use it")
+    check(live("budgets") == ["x2"], "the newest of two budgets for one month is kept")
+    check((try? LedgerStateValidator.normalizeState(result)) != nil, "the repaired ledger is valid")
+
+    func canonical(_ tables: [String: [[String: Any]]]) -> [String] {
+        LedgerSchema.tables.flatMap { tableRows(tables, $0).map(rowJSON).sorted() }
+    }
+    let reversed = LedgerStateReconciler.reconcile(state.mapValues { $0.reversed() }, now: now)
+    check(canonical(reversed) == canonical(result), "two devices reach the same result in any order")
+    check(canonical(LedgerStateReconciler.reconcile(result)) == canonical(result), "repairing again changes nothing")
 }
 
 @main
@@ -1387,6 +1672,33 @@ struct StorageSnapshotTests {
         } catch {
             failures += 1
             print("FAIL: investment migration test threw \(error)")
+        }
+
+        // MARK: iCloud preparation
+
+        do {
+            let models: [any PersistentModel.Type] = [
+                ProfileModel.self, TransactionModel.self, AccountModel.self, CategoryModel.self,
+                CategoryRuleModel.self, BudgetModel.self, EmiModel.self, InvestmentModel.self, RecurringModel.self,
+            ]
+            let entities = NSManagedObjectModel.makeManagedObjectModel(for: models)?.entities ?? []
+            check(entities.count == 9 && entities.allSatisfy { entity in
+                entity.uniquenessConstraints.isEmpty
+                    && entity.attributesByName.values.allSatisfy { $0.isOptional || $0.defaultValue != nil }
+                    && entity.relationshipsByName.values.allSatisfy(\.isOptional)
+            }, "every model follows the CloudKit schema rules")
+            check(LedgerSchema.tables.allSatisfy { table in
+                LedgerSchema.fields[table]?.contains { $0.name == "deletedAt" } == true
+            }, "every table stores deletions")
+
+            try await oldStoreTest()
+            try await duplicateCopyTest()
+            try await sameUsernameTest()
+            try await softDeleteTest()
+            try reconcileTest()
+        } catch {
+            failures += 1
+            print("FAIL: iCloud preparation test threw \(error)")
         }
 
         print(failures == 0 ? "ALL STORAGE/SNAPSHOT TESTS PASSED" : "\(failures) FAILURE(S)")

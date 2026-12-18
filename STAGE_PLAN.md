@@ -2,8 +2,9 @@
 
 **Repo:** `https://github.com/prabhudattagrawal/OfflineLedger`
 **Bundle ID:** `com.malhuwan.offlineledger`
-**Current release:** 1.4.8 (build 34), M8 hardening saved in the working tree
-**Last committed milestone:** M7 / 1.4.7 build 33, commit `d7de0bd`
+**Current release:** 1.4.8 (build 34), commit `f51c46c`
+**Last committed milestone:** M8 / 1.4.8 build 34, commit `be007aa`
+**In progress:** iCloud data preparation, on local branch `wip/icloud-prep`
 **Next milestone:** 1.5.0 final release preparation
 **Platform:** macOS 26.0 and iOS 26.0 native SwiftUI apps
 **Detailed working state:** see `AGENT_HANDOFF.md`
@@ -190,6 +191,11 @@ Before M6 can build for iPhone, the following must be done:
 - Decimal-string snapshot money, tombstone preservation, profile-mismatch
   confirmation, natural-key merge rules, async PBKDF2, persistent lockout,
   atomic app installation, expanded tests, and documentation
+
+### iCloud sync
+- Data preparation: done. Models follow CloudKit's rules, duplicates are combined, and every table keeps deletions.
+- Turning sync on: not started. Needs a paid Apple Developer membership, a team ID, and approval to change signing and entitlements.
+- Remaining steps are in `AGENT_HANDOFF.md` section 5c.
 
 ### 1.5.0 — Final release commit
 - All M1–M8 complete

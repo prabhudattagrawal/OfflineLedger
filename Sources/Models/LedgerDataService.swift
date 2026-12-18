@@ -462,10 +462,12 @@ enum LedgerDataService {
     // MARK: - Legacy migration
 
     /// Assigns pre-isolation rows (empty profileID) to the oldest profile,
-    /// seeds default categories once per profile, and repairs legacy
-    /// uncategorized transactions so they can be exported/validated.
+    /// removes duplicate copies, seeds default categories once per profile,
+    /// and repairs rows so they can be exported/validated.
     static func migrateLocalDataIfNeeded(in context: ModelContext) throws {
-        let profiles = try context.fetch(FetchDescriptor<ProfileModel>()).sorted { lhs, rhs in
+        let allProfiles = try removeDuplicateProfiles(in: context)
+        let mergedProfiles = mergeTargets(allProfiles)
+        let profiles = allProfiles.filter { mergedProfiles[$0.id] == nil }.sorted { lhs, rhs in
             let leftDate = LedgerDate.timestamp(from: lhs.createdAt)
             let rightDate = LedgerDate.timestamp(from: rhs.createdAt)
             switch (leftDate, rightDate) {
@@ -489,31 +491,23 @@ enum LedgerDataService {
 
         do {
             let target = profiles[0].id
-            var changed = false
+            var changed = context.hasChanges
+            try prepareRows(TransactionModel.self, defaultProfileID: target, mergedProfiles: mergedProfiles, changed: &changed, in: context)
+            try prepareRows(AccountModel.self, defaultProfileID: target, mergedProfiles: mergedProfiles, changed: &changed, in: context)
+            try prepareRows(CategoryModel.self, defaultProfileID: target, mergedProfiles: mergedProfiles, changed: &changed, in: context)
+            try prepareRows(CategoryRuleModel.self, defaultProfileID: target, mergedProfiles: mergedProfiles, changed: &changed, in: context)
+            try prepareRows(BudgetModel.self, defaultProfileID: target, mergedProfiles: mergedProfiles, changed: &changed, in: context)
+            try prepareRows(EmiModel.self, defaultProfileID: target, mergedProfiles: mergedProfiles, changed: &changed, in: context)
+            try prepareRows(InvestmentModel.self, defaultProfileID: target, mergedProfiles: mergedProfiles, changed: &changed, in: context)
+            try prepareRows(RecurringModel.self, defaultProfileID: target, mergedProfiles: mergedProfiles, changed: &changed, in: context)
 
-            for account in try context.fetch(FetchDescriptor<AccountModel>()) where account.profileID.isEmpty {
-                account.profileID = target; changed = true
-            }
-            for category in try context.fetch(FetchDescriptor<CategoryModel>()) where category.profileID.isEmpty {
-                category.profileID = target; changed = true
-            }
-            for rule in try context.fetch(FetchDescriptor<CategoryRuleModel>()) where rule.profileID.isEmpty {
-                rule.profileID = target; changed = true
-            }
-            for budget in try context.fetch(FetchDescriptor<BudgetModel>()) where budget.profileID.isEmpty {
-                budget.profileID = target; changed = true
-            }
-            for loan in try context.fetch(FetchDescriptor<EmiModel>()) where loan.profileID.isEmpty {
-                loan.profileID = target; changed = true
-            }
-            for investment in try context.fetch(FetchDescriptor<InvestmentModel>()) where investment.profileID.isEmpty {
-                investment.profileID = target; changed = true
-            }
-            for recurring in try context.fetch(FetchDescriptor<RecurringModel>()) where recurring.profileID.isEmpty {
-                recurring.profileID = target; changed = true
-            }
-            for transaction in try context.fetch(FetchDescriptor<TransactionModel>()) where transaction.profileID.isEmpty {
-                transaction.profileID = target; changed = true
+            for investment in try context.fetch(FetchDescriptor<InvestmentModel>())
+            where !investment.migratedUpdated.isEmpty {
+                if investment.investmentUpdated.isEmpty {
+                    investment.investmentUpdated = investment.migratedUpdated
+                }
+                investment.migratedUpdated = ""
+                changed = true
             }
 
             var seeded = false
@@ -532,6 +526,12 @@ enum LedgerDataService {
                 profilesToMark.append(profile.id)
             }
 
+            for profile in profiles {
+                let tables = try loadTables(from: context, profileID: profile.id)
+                try persistChanges(tables: LedgerStateReconciler.reconcile(tables), previous: tables,
+                                   into: context, profileID: profile.id)
+            }
+
             var repaired = false
             for profile in profiles {
                 let profileID = profile.id
@@ -542,7 +542,9 @@ enum LedgerDataService {
                 var categoriesByType: [String: [CategoryModel]] = [:]
                 for category in categories {
                     categoriesByID[category.id] = category
-                    categoriesByType[category.type, default: []].append(category)
+                    if (category.deletedAt ?? "").isEmpty {
+                        categoriesByType[category.type, default: []].append(category)
+                    }
                 }
                 let transactions = try context.fetch(FetchDescriptor<TransactionModel>(
                     predicate: #Predicate { $0.profileID == profileID }
@@ -581,6 +583,95 @@ enum LedgerDataService {
             if context.hasChanges { context.rollback() }
             throw error
         }
+    }
+
+    // MARK: - Duplicate copies
+
+    /// Keeps one copy of each profile ID and returns the remaining profiles.
+    private static func removeDuplicateProfiles(in context: ModelContext) throws -> [ProfileModel] {
+        var kept: [String: ProfileModel] = [:]
+        for profile in try context.fetch(FetchDescriptor<ProfileModel>()) {
+            guard let other = kept[profile.id] else {
+                kept[profile.id] = profile
+                continue
+            }
+            let wins = profile.updatedAt != other.updatedAt
+                ? profile.updatedAt > other.updatedAt
+                : profile.generation.uuidString > other.generation.uuidString
+            context.delete(wins ? other : profile)
+            if wins { kept[profile.id] = profile }
+        }
+        return Array(kept.values)
+    }
+
+    /// Maps each combined profile to the profile that now holds its rows.
+    private static func mergeTargets(_ profiles: [ProfileModel]) -> [String: String] {
+        let next = Dictionary(uniqueKeysWithValues: profiles.map { ($0.id, $0.mergedIntoProfileID) })
+            .filter { !$0.value.isEmpty }
+        var targets: [String: String] = [:]
+        for id in next.keys {
+            var visited: Set<String> = [id]
+            var target = id
+            while let following = next[target], visited.insert(following).inserted { target = following }
+            if next[target] == nil { targets[id] = target }
+        }
+        return targets
+    }
+
+    /// Moves rows to the right profile and keeps one copy of each row ID. The
+    /// newest copy wins, then a deletion, then the larger generation, so every
+    /// device keeps the same one.
+    private static func prepareRows<M: LedgerRowModel>(
+        _ type: M.Type, defaultProfileID: String, mergedProfiles: [String: String],
+        changed: inout Bool, in context: ModelContext
+    ) throws {
+        func rank(_ row: M) -> (Date, Int, String) {
+            (row.changedAt, (row.deletedAt ?? "").isEmpty ? 0 : 1, row.generation.uuidString)
+        }
+        var kept: [String: M] = [:]
+        for row in try context.fetch(FetchDescriptor<M>()) {
+            let owner = row.profileID.isEmpty ? defaultProfileID : (mergedProfiles[row.profileID] ?? row.profileID)
+            if owner != row.profileID {
+                row.profileID = owner
+                changed = true
+            }
+            let key = owner + "\u{0}" + row.id
+            guard let other = kept[key] else {
+                kept[key] = row
+                continue
+            }
+            let wins = rank(row) > rank(other)
+            context.delete(wins ? other : row)
+            if wins { kept[key] = row }
+            changed = true
+        }
+    }
+
+    /// Combines profiles that have the same username. Call this only after the
+    /// person has shown they can open every one of them.
+    static func mergeProfiles(_ profiles: [ProfileModel], in context: ModelContext) throws -> ProfileModel {
+        let ordered = profiles.sorted {
+            let left = LedgerDate.timestamp(from: $0.createdAt) ?? .distantFuture
+            let right = LedgerDate.timestamp(from: $1.createdAt) ?? .distantFuture
+            return left != right ? left < right : $0.id < $1.id
+        }
+        guard let target = ordered.first else {
+            throw LedgerStateError.message("There is no profile to open.")
+        }
+        guard ordered.count > 1 else { return target }
+        // Never drop a password: use the newest one that is set.
+        let protected = ordered.filter { !$0.passwordHash.isEmpty }
+        if let newest = protected.max(by: { $0.updatedAt < $1.updatedAt }) {
+            target.passwordHash = newest.passwordHash
+        }
+        let now = Date()
+        target.updatedAt = now
+        for profile in ordered.dropFirst() {
+            profile.mergedIntoProfileID = target.id
+            profile.updatedAt = now
+        }
+        try migrateLocalDataIfNeeded(in: context)
+        return target
     }
 
     private static func categoryType(forTransactionType type: String) -> String? {
@@ -683,6 +774,7 @@ enum LedgerDataService {
             "archived": model.archived,
             "sortOrder": Int(model.sortOrder),
             "updatedAt": LedgerDate.timestampString(from: model.syncUpdatedAt),
+            "deletedAt": ns(model.deletedAt),
         ]
     }
 
@@ -694,6 +786,7 @@ enum LedgerDataService {
             "archived": model.archived,
             "sortOrder": Int(model.sortOrder),
             "updatedAt": LedgerDate.timestampString(from: model.syncUpdatedAt),
+            "deletedAt": ns(model.deletedAt),
         ]
     }
 
@@ -706,6 +799,7 @@ enum LedgerDataService {
             "priority": model.priority,
             "enabled": model.enabled,
             "updatedAt": LedgerDate.timestampString(from: model.syncUpdatedAt),
+            "deletedAt": ns(model.deletedAt),
         ]
     }
 
@@ -718,6 +812,7 @@ enum LedgerDataService {
             "rollover": model.rollover,
             "alertThresholds": model.alertThresholds,
             "updatedAt": LedgerDate.timestampString(from: model.syncUpdatedAt),
+            "deletedAt": ns(model.deletedAt),
         ]
     }
 
@@ -734,6 +829,7 @@ enum LedgerDataService {
             "tenureMonths": model.tenureMonths,
             "accountId": model.accountId,
             "updatedAt": LedgerDate.timestampString(from: model.syncUpdatedAt),
+            "deletedAt": ns(model.deletedAt),
         ]
     }
 
@@ -755,6 +851,7 @@ enum LedgerDataService {
             "accountId": model.accountId,
             "transferId": ns(model.transferId),
             "updatedAt": LedgerDate.timestampString(from: model.syncUpdatedAt),
+            "deletedAt": ns(model.deletedAt),
         ]
     }
 
@@ -775,6 +872,7 @@ enum LedgerDataService {
             "lastPostedDate": ns(model.lastPostedDate.map { LedgerDate.string(from: $0) }),
             "note": ns(model.note),
             "updatedAt": LedgerDate.timestampString(from: model.syncUpdatedAt),
+            "deletedAt": ns(model.deletedAt),
         ]
     }
 
@@ -831,6 +929,7 @@ enum LedgerDataService {
         model.includeInNetWorth = bool(row, "includeInNetWorth")
         model.archived = bool(row, "archived")
         model.sortOrder = Int64(int(row, "sortOrder"))
+        model.deletedAt = optionalString(row, "deletedAt")
     }
 
     private static func applyCategoryRow(_ row: [String: Any], to model: CategoryModel) {
@@ -838,6 +937,7 @@ enum LedgerDataService {
         model.type = string(row, "type")
         model.archived = bool(row, "archived")
         model.sortOrder = Int64(int(row, "sortOrder"))
+        model.deletedAt = optionalString(row, "deletedAt")
     }
 
     private static func applyRuleRow(_ row: [String: Any], to model: CategoryRuleModel) {
@@ -846,6 +946,7 @@ enum LedgerDataService {
         model.categoryId = string(row, "categoryId")
         model.priority = int(row, "priority")
         model.enabled = bool(row, "enabled")
+        model.deletedAt = optionalString(row, "deletedAt")
     }
 
     private static func applyBudgetRow(_ row: [String: Any], to model: BudgetModel) {
@@ -854,6 +955,7 @@ enum LedgerDataService {
         model.amount = decimal(row, "amount")
         model.rollover = bool(row, "rollover")
         model.alertThresholds = intArray(row, "alertThresholds")
+        model.deletedAt = optionalString(row, "deletedAt")
     }
 
     private static func applyLoanRow(_ row: [String: Any], to model: EmiModel) {
@@ -866,6 +968,7 @@ enum LedgerDataService {
         model.original = decimal(row, "original")
         model.tenureMonths = int(row, "tenureMonths")
         model.accountId = string(row, "accountId")
+        model.deletedAt = optionalString(row, "deletedAt")
     }
 
     private static func applyInvestmentRow(_ row: [String: Any], to model: InvestmentModel) {
@@ -883,6 +986,7 @@ enum LedgerDataService {
         model.note = optionalString(row, "note")
         model.accountId = string(row, "accountId")
         model.transferId = optionalString(row, "transferId")
+        model.deletedAt = optionalString(row, "deletedAt")
     }
 
     private static func applyRecurringRow(_ row: [String: Any], to model: RecurringModel) {
@@ -899,6 +1003,7 @@ enum LedgerDataService {
         model.enabled = bool(row, "enabled")
         model.lastPostedDate = optionalDate(row, "lastPostedDate")
         model.note = optionalString(row, "note")
+        model.deletedAt = optionalString(row, "deletedAt")
     }
 
     // MARK: - Value extraction

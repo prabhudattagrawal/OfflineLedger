@@ -38,7 +38,9 @@ enum LedgerSnapshotError: LocalizedError, Equatable {
 enum LedgerSnapshot {
     static let envelopeFormat = "LEDGER-ENC-1"
     static let payloadFormat = "offlineledger-snapshot"
-    static let payloadVersion = 1
+    /// Version 2 can contain deleted rows in every table. Older app versions
+    /// would show those as normal rows, so it makes them refuse the file.
+    static let payloadVersion = 2
     static let kdfName = "pbkdf2_sha256"
     static let iterations = 310_000
     static let saltSize = 16
@@ -80,7 +82,7 @@ enum LedgerSnapshot {
         let normalized = try LedgerStateValidator.normalizeState(tables)
         var payload: [String: Any] = [
             "format": payloadFormat,
-            "version": payloadVersion,
+            "version": containsNewTombstones(normalized) ? payloadVersion : 1,
             "exportedAt": LedgerDate.timestampString(from: exportedAt),
             "tables": encodeMoneyAsStrings(normalized),
         ]
@@ -174,7 +176,7 @@ enum LedgerSnapshot {
         }
         guard let version = dictionary["version"] as? NSNumber,
               !LedgerValue.isBoolean(version),
-              version.intValue == payloadVersion else {
+              (1...payloadVersion).contains(version.intValue) else {
             let value = (dictionary["version"] as? NSNumber)?.intValue ?? -1
             if value > payloadVersion { throw LedgerSnapshotError.unsupportedVersion }
             throw LedgerSnapshotError.invalidPayload("The snapshot version is not supported.")
@@ -234,11 +236,16 @@ enum LedgerSnapshot {
         var existingCategoryByID: [String: [String: Any]] = [:]
         var categoryKeyToID: [String: String] = [:]
         var categoryNameByID: [String: String] = [:]
+        let deletedCategoryIDs = idsDeleted(by: normalizedIncoming["categories"] ?? [], in: existingCategories) {
+            sameProfile || LedgerStateReconciler.categoryKey($0) == LedgerStateReconciler.categoryKey($1)
+        }
         for row in existingCategories {
             guard let id = row["id"] as? String else { continue }
             existingCategoryByID[id] = row
             if let name = row["name"] as? String { categoryNameByID[id] = name }
-            if let key = categoryKey(row) { categoryKeyToID[key] = id }
+            if !deletedCategoryIDs.contains(id), let key = LedgerStateReconciler.categoryKey(row) {
+                categoryKeyToID[key] = id
+            }
         }
         var usedCategoryIDs = Set(existingCategoryByID.keys)
         var incomingCategories: [[String: Any]] = []
@@ -248,7 +255,18 @@ enum LedgerSnapshot {
         }
         for row in sortedIncomingCategories {
             guard let oldID = row["id"] as? String else { continue }
-            let key = categoryKey(row)
+            let key = LedgerStateReconciler.categoryKey(row)
+            let isSameCategory = sameProfile
+                || existingCategoryByID[oldID].flatMap(LedgerStateReconciler.categoryKey) == key
+            if LedgerStateValidator.isTombstone(row) {
+                // Skip a deletion of another profile's category that only
+                // happens to have the same ID.
+                if isSameCategory || !usedCategoryIDs.contains(oldID) {
+                    usedCategoryIDs.insert(oldID)
+                    incomingCategories.append(row)
+                }
+                continue
+            }
             if let key, let existingID = categoryKeyToID[key] {
                 if existingID == oldID {
                     incomingCategories.append(row)
@@ -260,7 +278,7 @@ enum LedgerSnapshot {
                 continue
             }
             if usedCategoryIDs.contains(oldID) {
-                if sameProfile {
+                if isSameCategory {
                     incomingCategories.append(row)
                     categoryIDMap[oldID] = oldID
                     if let name = row["name"] as? String { categoryNameByID[oldID] = name }
@@ -330,14 +348,21 @@ enum LedgerSnapshot {
         // natural-key conflict from another row, but let the same ID merge by
         // timestamp instead of aborting the whole import.
         var existingBudgetIDByKey: [String: String] = [:]
+        let deletedBudgetIDs = idsDeleted(
+            by: normalizedIncoming["budgets"] ?? [], in: normalizedExisting["budgets"] ?? []
+        )
         for row in normalizedExisting["budgets"] ?? [] {
-            if let id = row["id"] as? String {
-                existingBudgetIDByKey[budgetKey(row)] = id
+            if let id = row["id"] as? String, !deletedBudgetIDs.contains(id) {
+                existingBudgetIDByKey[LedgerStateReconciler.budgetKey(row)] = id
             }
         }
         var filteredIncomingBudgets: [[String: Any]] = []
         for row in normalizedIncoming["budgets"] ?? [] {
-            let key = budgetKey(row)
+            if LedgerStateValidator.isTombstone(row) {
+                filteredIncomingBudgets.append(row)
+                continue
+            }
+            let key = LedgerStateReconciler.budgetKey(row)
             let id = row["id"] as? String ?? ""
             if let existingID = existingBudgetIDByKey[key] {
                 if existingID == id { filteredIncomingBudgets.append(row) }
@@ -372,6 +397,7 @@ enum LedgerSnapshot {
             merged[table] = byID.keys.sorted().compactMap { byID[$0] }
         }
 
+        merged = LedgerStateReconciler.reconcile(merged)
         try LedgerStateValidator.validateIntegrity(merged)
         return MergeResult(tables: merged, counts: counts)
     }
@@ -399,16 +425,27 @@ enum LedgerSnapshot {
         return nil
     }
 
-    private static func categoryKey(_ row: [String: Any]) -> String? {
-        guard let type = row["type"] as? String,
-              let name = row["name"] as? String else { return nil }
-        return type + "\u{0}" + name.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+    /// Existing rows that are deleted already, or will be by this import. Their
+    /// names and months are free for another row to use.
+    private static func idsDeleted(
+        by incoming: [[String: Any]], in existing: [[String: Any]],
+        matches: ([String: Any], [String: Any]) -> Bool = { _, _ in true }
+    ) -> Set<String> {
+        var deletions: [String: [String: Any]] = [:]
+        for row in incoming where LedgerStateValidator.isTombstone(row) {
+            if let id = row["id"] as? String { deletions[id] = row }
+        }
+        return Set(existing.compactMap { row in
+            guard let id = row["id"] as? String else { return nil }
+            if LedgerStateValidator.isTombstone(row) { return id }
+            guard let deletion = deletions[id], matches(deletion, row),
+                  incomingWins(incoming: deletion, existing: row) else { return nil }
+            return id
+        })
     }
 
-    private static func budgetKey(_ row: [String: Any]) -> String {
-        let period = row["period"] as? String ?? ""
-        let categoryID = row["categoryId"] as? String ?? ""
-        return period + "\u{0}" + categoryID
+    private static func containsNewTombstones(_ tables: [String: [[String: Any]]]) -> Bool {
+        tables.contains { $0.key != "transactions" && $0.value.contains(where: LedgerStateValidator.isTombstone) }
     }
 
     private static func makeFreshID(excluding used: Set<String>) -> String {

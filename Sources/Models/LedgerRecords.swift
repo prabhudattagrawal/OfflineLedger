@@ -77,6 +77,7 @@ enum LedgerSchema {
             Field(name: "archived", kind: .bool),
             Field(name: "sortOrder", kind: .int),
             Field(name: "updatedAt", kind: .string),
+            Field(name: "deletedAt", kind: .string),
         ],
         "categories": [
             Field(name: "id", kind: .string),
@@ -85,6 +86,7 @@ enum LedgerSchema {
             Field(name: "archived", kind: .bool),
             Field(name: "sortOrder", kind: .int),
             Field(name: "updatedAt", kind: .string),
+            Field(name: "deletedAt", kind: .string),
         ],
         "categoryRules": [
             Field(name: "id", kind: .string),
@@ -94,6 +96,7 @@ enum LedgerSchema {
             Field(name: "priority", kind: .int),
             Field(name: "enabled", kind: .bool),
             Field(name: "updatedAt", kind: .string),
+            Field(name: "deletedAt", kind: .string),
         ],
         "budgets": [
             Field(name: "id", kind: .string),
@@ -103,6 +106,7 @@ enum LedgerSchema {
             Field(name: "rollover", kind: .bool),
             Field(name: "alertThresholds", kind: .intList),
             Field(name: "updatedAt", kind: .string),
+            Field(name: "deletedAt", kind: .string),
         ],
         "emis": [
             Field(name: "id", kind: .string),
@@ -116,6 +120,7 @@ enum LedgerSchema {
             Field(name: "tenureMonths", kind: .int),
             Field(name: "accountId", kind: .string),
             Field(name: "updatedAt", kind: .string),
+            Field(name: "deletedAt", kind: .string),
         ],
         "investments": [
             Field(name: "id", kind: .string),
@@ -134,6 +139,7 @@ enum LedgerSchema {
             Field(name: "accountId", kind: .string),
             Field(name: "transferId", kind: .string),
             Field(name: "updatedAt", kind: .string),
+            Field(name: "deletedAt", kind: .string),
         ],
         "recurring": [
             Field(name: "id", kind: .string),
@@ -151,6 +157,7 @@ enum LedgerSchema {
             Field(name: "lastPostedDate", kind: .date),
             Field(name: "note", kind: .string),
             Field(name: "updatedAt", kind: .string),
+            Field(name: "deletedAt", kind: .string),
         ],
     ]
 
@@ -687,7 +694,6 @@ enum LedgerStateValidator {
             throw LedgerStateError.message("A complete state snapshot is required.")
         }
 
-        var seen: [String: Set<String>] = [:]
         for table in LedgerSchema.tables {
             let rows = state[table] ?? []
             var ids = Set<String>()
@@ -699,21 +705,23 @@ enum LedgerStateValidator {
                     throw LedgerStateError.message("\(table.capitalized) IDs must be unique.")
                 }
             }
-            seen[table] = ids
+        }
+
+        // Deleted rows have no effect and cannot be referenced by live ones.
+        func live(_ table: String) -> [[String: Any]] {
+            (state[table] ?? []).filter { !isTombstone($0) }
         }
 
         var accountByID: [String: [String: Any]] = [:]
-        for account in state["accounts"] ?? [] {
+        for account in live("accounts") {
             guard let id = account["id"] as? String else { continue }
             accountByID[id] = account
         }
         var categoryByID: [String: [String: Any]] = [:]
         var categoryNames = Set<String>()
-        for category in state["categories"] ?? [] {
+        for category in live("categories") {
             guard let id = category["id"] as? String,
-                  let type = category["type"] as? String,
-                  let rawName = category["name"] as? String else { continue }
-            let key = type + "\u{0}" + rawName.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+                  let key = LedgerStateReconciler.categoryKey(category) else { continue }
             guard categoryNames.insert(key).inserted else {
                 throw LedgerStateError.message("Category names must be unique within each type.")
             }
@@ -726,10 +734,9 @@ enum LedgerStateValidator {
             transactionByID[id] = transaction
         }
 
+        let loanIDs = Set(live("emis").compactMap { $0["id"] as? String })
         var refundTotals: [String: Decimal] = [:]
-        // Tombstones have no effect on balances or refund totals, and the
-        // records they point to may since have been deleted, so skip them.
-        for transaction in state["transactions"] ?? [] where !isTombstone(transaction) {
+        for transaction in live("transactions") {
             guard let accountID = stringValue(transaction["accountId"]), !accountID.isEmpty,
                   let account = accountByID[accountID] else {
                 throw LedgerStateError.message("Every transaction must reference an existing account.")
@@ -814,7 +821,7 @@ enum LedgerStateValidator {
                 throw LedgerStateError.message("Only refund transactions may reference an original transaction.")
             }
             if let loanID = stringValue(transaction["loanId"]), !loanID.isEmpty {
-                guard seen["emis"]?.contains(loanID) == true else {
+                guard loanIDs.contains(loanID) else {
                     throw LedgerStateError.message("Transaction references a loan that does not exist.")
                 }
             }
@@ -843,7 +850,7 @@ enum LedgerStateValidator {
             }
         }
 
-        for rule in state["categoryRules"] ?? [] {
+        for rule in live("categoryRules") {
             guard let categoryID = stringValue(rule["categoryId"]),
                   categoryByID[categoryID] != nil else {
                 throw LedgerStateError.message("Category rule references a category that does not exist.")
@@ -851,7 +858,7 @@ enum LedgerStateValidator {
         }
 
         var budgetKeys = Set<String>()
-        for budget in state["budgets"] ?? [] {
+        for budget in live("budgets") {
             let categoryID = stringValue(budget["categoryId"]) ?? ""
             if !categoryID.isEmpty {
                 guard let category = categoryByID[categoryID],
@@ -876,7 +883,7 @@ enum LedgerStateValidator {
             "income": "income",
             "investment": "investment",
         ]
-        for item in state["recurring"] ?? [] {
+        for item in live("recurring") {
             guard let accountID = stringValue(item["accountId"]), accountByID[accountID] != nil else {
                 throw LedgerStateError.message("Recurring item references an account that does not exist.")
             }
@@ -889,14 +896,14 @@ enum LedgerStateValidator {
             }
         }
 
-        for loan in state["emis"] ?? [] {
+        for loan in live("emis") {
             if let accountID = stringValue(loan["accountId"]), !accountID.isEmpty,
                accountByID[accountID] == nil {
                 throw LedgerStateError.message("Loan references an account that does not exist.")
             }
         }
 
-        for holding in state["investments"] ?? [] {
+        for holding in live("investments") {
             if let accountID = stringValue(holding["accountId"]), !accountID.isEmpty,
                accountByID[accountID] == nil {
                 throw LedgerStateError.message("Investment references an account that does not exist.")
@@ -922,7 +929,7 @@ enum LedgerCategorySuggestion {
         let text = (merchantText + "\n" + descriptionText).lowercased()
 
         var categories: [String: [String: Any]] = [:]
-        for category in tables["categories"] ?? [] {
+        for category in tables["categories"] ?? [] where !LedgerStateValidator.isTombstone(category) {
             let archived = (try? LedgerValue.bool(category["archived"])) ?? false
             if (category["type"] as? String) == "expense" && !archived,
                let id = category["id"] as? String {
@@ -931,7 +938,8 @@ enum LedgerCategorySuggestion {
         }
 
         let rules = (tables["categoryRules"] ?? []).compactMap { rule -> (priority: Int, id: String, rule: [String: Any])? in
-            guard let enabled = try? LedgerValue.bool(rule["enabled"]), enabled,
+            guard !LedgerStateValidator.isTombstone(rule),
+                  let enabled = try? LedgerValue.bool(rule["enabled"]), enabled,
                   let matchType = rule["matchType"] as? String,
                   ["contains", "startsWith", "regex"].contains(matchType),
                   let categoryID = rule["categoryId"] as? String,

@@ -126,6 +126,9 @@ final class LedgerStore: ObservableObject {
             guard let id = activeProfileID else {
                 throw LedgerError.message("Sign in to Ledger again.")
             }
+            if let context = modelContext {
+                try LedgerDataService.migrateLocalDataIfNeeded(in: context)
+            }
             try refreshState(profileID: id)
             status = Self.savedStatus
         }
@@ -184,9 +187,7 @@ final class LedgerStore: ObservableObject {
     // MARK: - Dictionary facade
 
     func rows(_ table: String) -> [[String: Any]] {
-        let all = tables[table] ?? []
-        guard table == LedgerTable.transactions.rawValue else { return all }
-        return all.filter { !LedgerStateValidator.isTombstone($0) }
+        (tables[table] ?? []).filter { !LedgerStateValidator.isTombstone($0) }
     }
 
     func rowsForEditor(_ table: String) -> [[String: Any]] {
@@ -211,6 +212,8 @@ final class LedgerStore: ObservableObject {
             }
             for (key, value) in incoming { merged[key] = value }
             merged["id"] = id
+            // Saving a row that another device deleted brings it back.
+            merged["deletedAt"] = incoming["deletedAt"] ?? NSNull()
             rows.append(merged)
             state[table.rawValue] = rows.sorted { stringID($0) < stringID($1) }
         }
@@ -219,7 +222,9 @@ final class LedgerStore: ObservableObject {
     func update(_ table: LedgerTable, id: String, record: [String: Any]) async {
         await mutate("Saving…") { state in
             guard var rows = state[table.rawValue],
-                  let index = rows.firstIndex(where: { ($0["id"] as? String) == id }) else {
+                  let index = rows.firstIndex(where: {
+                      ($0["id"] as? String) == id && !LedgerStateValidator.isTombstone($0)
+                  }) else {
                 throw LedgerError.message("Entry not found.")
             }
             var merged = rows[index]
@@ -227,16 +232,6 @@ final class LedgerStore: ObservableObject {
             merged["id"] = id
             rows[index] = merged
             state[table.rawValue] = rows
-        }
-    }
-
-    func replaceTable(_ table: String, rows: [[String: Any]]) async {
-        guard LedgerSchema.tables.contains(table) else {
-            errorMessage = "Unknown ledger table."
-            return
-        }
-        await mutate("Saving…") { state in
-            state[table] = rows
         }
     }
 
@@ -248,28 +243,30 @@ final class LedgerStore: ObservableObject {
             let existingIDs = Set(transactions.map(stringID))
             transactions += newTransactions.filter { !existingIDs.contains(stringID($0)) }
             state["transactions"] = transactions
-            state["recurring"] = recurring
+            let updated = Dictionary(recurring.map { (stringID($0), $0) }, uniquingKeysWith: { _, last in last })
+            state["recurring"] = (state["recurring"] ?? []).map { updated[stringID($0)] ?? $0 }
         }
     }
 
     func delete(_ table: LedgerTable, id: String) async {
         await mutate("Deleting…") { state in
-            // Tombstones are exempt from reference checks, so only live
-            // entries block deleting the records they point to.
-            let transactions = (state["transactions"] ?? []).filter { !LedgerStateValidator.isTombstone($0) }
+            // Only live rows block deleting the records they point to.
+            let live = state.mapValues { $0.filter { !LedgerStateValidator.isTombstone($0) } }
+            let transactions = live["transactions"] ?? []
             if table == .accounts {
                 if transactions.contains(where: {
                     ($0["accountId"] as? String) == id || ($0["transferToAccountId"] as? String) == id
-                }) || (state["emis"] ?? []).contains(where: { ($0["accountId"] as? String) == id })
-                    || (state["investments"] ?? []).contains(where: { ($0["accountId"] as? String) == id }) {
+                }) || (live["emis"] ?? []).contains(where: { ($0["accountId"] as? String) == id })
+                    || (live["investments"] ?? []).contains(where: { ($0["accountId"] as? String) == id })
+                    || (live["recurring"] ?? []).contains(where: { ($0["accountId"] as? String) == id }) {
                     throw LedgerError.message("This account is linked to ledger records. Archive it instead.")
                 }
             }
             if table == .categories {
                 if transactions.contains(where: { ($0["categoryId"] as? String) == id })
-                    || (state["recurring"] ?? []).contains(where: { ($0["categoryId"] as? String) == id })
-                    || (state["budgets"] ?? []).contains(where: { ($0["categoryId"] as? String) == id })
-                    || (state["categoryRules"] ?? []).contains(where: { ($0["categoryId"] as? String) == id }) {
+                    || (live["recurring"] ?? []).contains(where: { ($0["categoryId"] as? String) == id })
+                    || (live["budgets"] ?? []).contains(where: { ($0["categoryId"] as? String) == id })
+                    || (live["categoryRules"] ?? []).contains(where: { ($0["categoryId"] as? String) == id }) {
                     throw LedgerError.message("This category is linked to ledger records. Archive it instead.")
                 }
             }
@@ -281,17 +278,8 @@ final class LedgerStore: ObservableObject {
             }
 
             if table == .transactions {
-                let plan = try deletionPlan(for: id, state: state)
-                // Soft-delete: a hard delete would let the rows return on the
-                // next snapshot import from a device that still has them.
-                let deletedAt = LedgerDate.timestampString(from: .now)
-                state["transactions"] = (state["transactions"] ?? []).map { row in
-                    guard plan.removedIDs.contains(stringID(row)) else { return row }
-                    var tombstone = row
-                    tombstone["deletedAt"] = deletedAt
-                    tombstone["updatedAt"] = deletedAt
-                    return tombstone
-                }
+                let plan = try deletionPlan(for: id, live: live)
+                markDeleted(plan.removedIDs, in: .transactions, state: &state)
                 if let loanID = plan.loanID, let balance = plan.restoredLoanBalance,
                    var loans = state["emis"],
                    let index = loans.firstIndex(where: { ($0["id"] as? String) == loanID }) {
@@ -299,10 +287,25 @@ final class LedgerStore: ObservableObject {
                     state["emis"] = loans
                 }
             } else {
-                state[table.rawValue] = (state[table.rawValue] ?? []).filter {
-                    ($0["id"] as? String) != id
+                guard (live[table.rawValue] ?? []).contains(where: { stringID($0) == id }) else {
+                    throw LedgerError.message("Entry not found.")
                 }
+                markDeleted([id], in: table, state: &state)
             }
+        }
+    }
+
+    /// Soft-deletes rows. Removing them completely would let them return from
+    /// another device or snapshot that still has them.
+    private func markDeleted(_ ids: Set<String>, in table: LedgerTable,
+                             state: inout [String: [[String: Any]]]) {
+        let deletedAt = LedgerDate.timestampString(from: .now)
+        state[table.rawValue] = (state[table.rawValue] ?? []).map { row in
+            guard ids.contains(stringID(row)) else { return row }
+            var tombstone = row
+            tombstone["deletedAt"] = deletedAt
+            tombstone["updatedAt"] = deletedAt
+            return tombstone
         }
     }
 
@@ -312,12 +315,12 @@ final class LedgerStore: ObservableObject {
         var restoredLoanBalance: Decimal?
     }
 
-    private func deletionPlan(for id: String, state: [String: [[String: Any]]]) throws -> DeletionPlan {
-        let transactions = (state["transactions"] ?? []).filter { !LedgerStateValidator.isTombstone($0) }
+    private func deletionPlan(for id: String, live: [String: [[String: Any]]]) throws -> DeletionPlan {
+        let transactions = live["transactions"] ?? []
         guard let item = transactions.first(where: { ($0["id"] as? String) == id }) else {
             throw LedgerError.message("Entry not found.")
         }
-        if (state["investments"] ?? []).contains(where: { ($0["transferId"] as? String) == id }) {
+        if (live["investments"] ?? []).contains(where: { ($0["transferId"] as? String) == id }) {
             throw LedgerError.message("This transfer funds an investment. Update the investment before deleting it.")
         }
         if transactions.contains(where: { ($0["relatedTransactionId"] as? String) == id }) {
@@ -331,7 +334,7 @@ final class LedgerStore: ObservableObject {
         if (item["type"] as? String) == "emi",
            let loanID = item["loanId"] as? String,
            let principal = LedgerStateValidator.decimalFromAny(item["principalAmount"]),
-           let loan = (state["emis"] ?? []).first(where: { ($0["id"] as? String) == loanID }),
+           let loan = (live["emis"] ?? []).first(where: { ($0["id"] as? String) == loanID }),
            let balance = LedgerStateValidator.decimalFromAny(loan["balance"]) {
             var sum = balance + principal
             var rounded = Decimal()
@@ -587,7 +590,7 @@ final class LedgerStore: ObservableObject {
         let profiles = try context.fetch(FetchDescriptor<ProfileModel>(
             predicate: #Predicate { $0.id == target }
         ))
-        guard let profileModel = profiles.first else {
+        guard let profileModel = profiles.first(where: { $0.mergedIntoProfileID.isEmpty }) else {
             throw LedgerError.message("Sign in to Ledger again.")
         }
         profileID = profileModel.id

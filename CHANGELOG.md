@@ -24,6 +24,14 @@ All notable changes to OfflineLedger are documented here.
   hides archived accounts.
 - A failed change shows the status "Last change not saved" instead of "Action
   failed".
+- Ledger storage now follows iCloud's data rules. iCloud sync is still off, and
+  ledgers saved by 1.4.7 and 1.4.8 open without losing data.
+- Duplicate copies of a record, categories with the same type and name, and
+  budgets for the same month and category are combined automatically.
+- Profiles with the same username are combined at sign-in, but only those the
+  entered password opens.
+- A snapshot that contains deleted accounts, categories, rules, budgets, loans,
+  investments, or recurring entries cannot be opened by 1.4.8 or earlier.
 
 ### Fixed
 
@@ -50,6 +58,9 @@ All notable changes to OfflineLedger are documented here.
   place and keep the stored value.
 - iPhone accounts, transactions, and receipts are validated before saving. Date
   pickers are limited to 1900-2100 and text fields to 2,000 characters.
+- Deleted records in every section stay deleted after importing an older
+  snapshot. Before, only transactions did.
+- An account used by a recurring entry can no longer be deleted.
 
 ## [1.4.8] - 2026-12-18: M8 integration hardening
 

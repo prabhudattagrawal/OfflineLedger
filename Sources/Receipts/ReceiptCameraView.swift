@@ -433,11 +433,13 @@ struct ReceiptResultView: View {
     private var profileID: String { auth.currentProfileID ?? "" }
 
     private var accounts: [AccountModel] {
-        storedAccounts.filter { $0.profileID == profileID && !$0.archived }
+        storedAccounts.filter { $0.profileID == profileID && !$0.archived && ($0.deletedAt ?? "").isEmpty }
     }
 
     private var expenseCategories: [CategoryModel] {
-        storedCategories.filter { $0.profileID == profileID && $0.type == "expense" && !$0.archived }
+        storedCategories.filter {
+            $0.profileID == profileID && $0.type == "expense" && !$0.archived && ($0.deletedAt ?? "").isEmpty
+        }
     }
 
     private var trimmedTitle: String {

@@ -15,6 +15,7 @@ echo "Building storage/snapshot tests..."
   "$ROOT/Sources/Models/LedgerModels.swift" \
   "$ROOT/Sources/Models/LedgerRecords.swift" \
   "$ROOT/Sources/Models/LedgerDataService.swift" \
+  "$ROOT/Sources/Models/LedgerReconciler.swift" \
   "$ROOT/Sources/Sync/LedgerSnapshot.swift" \
   "$ROOT/Sources/Sync/CloudKitSync.swift" \
   "$ROOT/Sources/Crypto/LedgerCrypto.swift" \
@@ -24,7 +25,7 @@ echo "Building storage/snapshot tests..."
   "$ROOT/Tests/storage_snapshot_tests.swift"
 
 echo "Running storage/snapshot tests..."
-"$STORAGE_TESTS"
+"$STORAGE_TESTS" "$ROOT/Tests/fixtures"
 
 echo "Building receipt edge tests..."
 /usr/bin/xcrun swiftc \
