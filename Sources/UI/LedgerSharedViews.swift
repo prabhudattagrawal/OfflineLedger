@@ -274,6 +274,10 @@ struct LedgerEntryRow: View {
                 Text(string(record["title"])).font(.subheadline.weight(.semibold)).lineLimit(1)
                 Text("\(string(record["category"]).isEmpty ? type : string(record["category"])) · \(dateDisplay(record["date"]))")
                     .font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                if !string(record["referenceId"]).isEmpty {
+                    Text("Ref \(string(record["referenceId"]))")
+                        .font(.caption2).foregroundStyle(.secondary).lineLimit(1)
+                }
             }
             Spacer(minLength: 8)
             Text(amountText)
@@ -526,6 +530,9 @@ struct NativeRecordEditor: View {
                 NativeField(id: "interestAmount", title: "Interest portion", kind: .amount),
             ]
         }
+        if ["income", "expense"].contains(type) {
+            result.append(NativeField(id: "referenceId", title: "Reference ID", kind: .text))
+        }
         result += [
             NativeField(id: "payee", title: "Payee / merchant", kind: .text),
             NativeField(id: "paymentMethod", title: "Payment method", kind: .choice, choices: choices(["", "Cash", "Card", "UPI", "Bank transfer", "Cheque", "Other"])),
@@ -703,6 +710,8 @@ struct NativeRecordEditor: View {
             record["paymentMethod"] = values["paymentMethod"] == "Not set" ? "" : values["paymentMethod"] ?? ""
             record["accountId"] = values["accountId"].flatMap { $0.isEmpty ? nil : $0 } ?? NSNull()
             let type = values["type"] ?? "expense"
+            let reference = (values["referenceId"] ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            record["referenceId"] = ["income", "expense"].contains(type) && !reference.isEmpty ? reference : NSNull()
             record["transferToAccountId"] = type == "transfer"
                 ? values["transferToAccountId"].flatMap { $0.isEmpty ? nil : $0 } ?? NSNull()
                 : NSNull()
@@ -830,7 +839,7 @@ struct NativeRecordEditor: View {
                 "transferToAccountId": value("transferToAccountId"),
                 "relatedTransactionId": value("relatedTransactionId"), "loanId": value("loanId"),
                 "principalAmount": value("principalAmount"), "interestAmount": value("interestAmount"),
-                "payee": value("payee"), "paymentMethod": value("paymentMethod"),
+                "payee": value("payee"), "referenceId": value("referenceId"), "paymentMethod": value("paymentMethod"),
                 "tags": tagValue, "time": value("time"), "note": value("note"),
             ]
         case .accounts:

@@ -756,6 +756,7 @@ enum LedgerDataService {
             "currency": model.currency,
             "subcategory": ns(model.subcategory),
             "payee": ns(model.payee),
+            "referenceId": ns(model.referenceId),
             "tags": model.tags,
             "paymentMethod": ns(model.paymentMethod),
             "attachment": ns(model.attachment),
@@ -911,6 +912,7 @@ enum LedgerDataService {
         model.categoryId = optionalString(row, "categoryId")
         model.subcategory = optionalString(row, "subcategory")
         model.payee = optionalString(row, "payee")
+        model.referenceId = optionalString(row, "referenceId")
         model.tags = stringArray(row, "tags")
         model.paymentMethod = optionalString(row, "paymentMethod")
         model.attachment = optionalString(row, "attachment")

@@ -4,6 +4,12 @@ All notable changes to OfflineLedger are documented here.
 
 ## [Unreleased]
 
+### Added
+
+- Optional Reference ID on income and expense entries (bank, UPI or invoice
+  number). Shown in lists, searchable in Activity, and kept in snapshots. Older
+  snapshots and ledgers open unchanged.
+
 ## [1.4.9] - 2026-12-18
 
 ### Added

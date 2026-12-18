@@ -52,6 +52,7 @@ extension [String: Any] {
 // MARK: - Activity
 
 extension LedgerStore {
+    static let paymentMethods = ["Cash", "Card", "UPI", "Bank transfer", "Cheque", "Other"]
     static let entryTypes = ["income", "expense", "emi", "investment", "transfer", "refund", "adjustment"]
 
     /// Months that have entries, newest first.
@@ -60,12 +61,17 @@ extension LedgerStore {
     }
 
     /// Entries for the Activity screen, newest first. "all" turns a filter off.
-    func activity(matching query: String, type: String, month: String) -> [[String: Any]] {
+    /// `payment` is "all" or a payment method; `from` and `to` are optional inclusive ISO dates.
+    func activity(matching query: String, type: String, month: String,
+                  payment: String = "all", from: String? = nil, to: String? = nil) -> [[String: Any]] {
         rows("transactions")
             .filter { type == "all" || string($0["type"]) == type }
             .filter { month == "all" || monthKey($0["date"]) == month }
+            .filter { payment == "all" || string($0["paymentMethod"]).caseInsensitiveCompare(payment) == .orderedSame }
+            .filter { from == nil || string($0["date"]) >= from! }
+            .filter { to == nil || string($0["date"]) <= to! }
             .filter { record in
-                query.isEmpty || ["title", "category", "payee", "note"].contains {
+                query.isEmpty || ["title", "category", "payee", "note", "referenceId", "paymentMethod"].contains {
                     string(record[$0]).localizedCaseInsensitiveContains(query)
                 }
             }
@@ -268,7 +274,7 @@ extension LedgerStore {
                         "amount": item["amount"] ?? 0, "date": due, "note": item["note"] ?? "",
                         "accountId": item["accountId"] ?? "", "currency": account["currency"] ?? "INR",
                         "loanId": NSNull(), "transferToAccountId": NSNull(), "transferId": NSNull(),
-                        "relatedTransactionId": NSNull(), "subcategory": "", "payee": "", "tags": [String](),
+                        "relatedTransactionId": NSNull(), "subcategory": "", "payee": "", "referenceId": NSNull(), "tags": [String](),
                         "paymentMethod": "", "attachment": NSNull(), "time": "", "timezone": TimeZone.current.identifier,
                         "createdAt": LedgerDate.timestampString(from: .now), "updatedAt": LedgerDate.timestampString(from: .now),
                         "source": "recurring", "deletedAt": NSNull(), "principalAmount": NSNull(), "interestAmount": NSNull(),

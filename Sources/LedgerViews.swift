@@ -857,6 +857,10 @@ private struct ActivityView: View {
     @State private var query = ""
     @State private var typeFilter = "all"
     @State private var monthFilter = "all"
+    @State private var paymentFilter = "all"
+    @State private var useRange = false
+    @State private var fromDate = Calendar.current.date(byAdding: .month, value: -1, to: .now) ?? .now
+    @State private var toDate = Date.now
     @State private var editor: EditorSelection?
     @State private var pageLimit = 100
     @State private var pendingDelete: [String: Any]?
@@ -864,7 +868,8 @@ private struct ActivityView: View {
     @State private var receiptCapture = false
 
     private var filtered: [[String: Any]] {
-        store.activity(matching: query, type: typeFilter, month: monthFilter)
+        store.activity(matching: query, type: typeFilter, month: monthFilter, payment: paymentFilter,
+                       from: useRange ? dateString(fromDate) : nil, to: useRange ? dateString(toDate) : nil)
     }
 
     var body: some View {
@@ -890,7 +895,7 @@ private struct ActivityView: View {
             }
             .padding(24)
             HStack {
-                TextField("Search descriptions, payees, tags…", text: $query)
+                TextField("Search descriptions, payees, reference IDs, tags…", text: $query)
                     .noAutocapitalization()
                     .textFieldStyle(.roundedBorder)
                     .frame(maxWidth: 320)
@@ -904,8 +909,22 @@ private struct ActivityView: View {
                     Text("All dates").tag("all")
                     ForEach(store.activityMonths, id: \.self) { Text(monthLabel($0)).tag($0) }
                 }
+                Picker("Payment", selection: $paymentFilter) {
+                    Text("All payments").tag("all")
+                    ForEach(LedgerStore.paymentMethods, id: \.self) { Text($0).tag($0) }
+                }
                 Spacer()
                 Text(entryCountLabel(filtered.count)).foregroundStyle(.secondary)
+            }
+            .padding(.horizontal, 24)
+            .padding(.bottom, 8)
+            HStack {
+                Toggle("Date range", isOn: $useRange)
+                if useRange {
+                    DatePicker("From", selection: $fromDate, in: LedgerDate.supportedRange, displayedComponents: .date)
+                    DatePicker("To", selection: $toDate, in: LedgerDate.supportedRange, displayedComponents: .date)
+                }
+                Spacer()
             }
             .padding(.horizontal, 24)
             .padding(.bottom, 14)

@@ -63,6 +63,7 @@ enum LedgerSchema {
             Field(name: "updatedAt", kind: .string),
             Field(name: "source", kind: .string),
             Field(name: "deletedAt", kind: .string),
+            Field(name: "referenceId", kind: .string),
             Field(name: "principalAmount", kind: .money),
             Field(name: "interestAmount", kind: .money),
         ],

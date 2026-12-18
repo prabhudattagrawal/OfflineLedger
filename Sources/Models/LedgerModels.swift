@@ -77,6 +77,8 @@ final class TransactionModel: LedgerTransaction, LedgerRowModel {
     var updatedAt: String = ""
     var source: String?
     var deletedAt: String?
+    /// Optional user-typed reference (bank, UPI or invoice number). Added in 1.5.0.
+    var referenceId: String?
     var principalAmount: Decimal?
     var interestAmount: Decimal?
     var loanId: String?
@@ -92,7 +94,7 @@ final class TransactionModel: LedgerTransaction, LedgerRowModel {
          subcategory: String? = nil, payee: String? = nil, tags: [String] = [],
          paymentMethod: String? = nil, attachment: String? = nil, time: String? = nil,
          timezone: String? = nil, createdAt: String, updatedAt: String, source: String? = nil,
-         deletedAt: String? = nil, principalAmount: Decimal? = nil, interestAmount: Decimal? = nil,
+         deletedAt: String? = nil, referenceId: String? = nil, principalAmount: Decimal? = nil, interestAmount: Decimal? = nil,
          loanId: String? = nil, transferId: String? = nil,
          transferToAccountId: String? = nil, relatedTransactionId: String? = nil,
          generation: UUID = UUID(), syncUpdatedAt: Date = .now, profileID: String = "") {
@@ -116,6 +118,7 @@ final class TransactionModel: LedgerTransaction, LedgerRowModel {
         self.updatedAt = updatedAt
         self.source = source
         self.deletedAt = deletedAt
+        self.referenceId = referenceId
         self.principalAmount = principalAmount
         self.interestAmount = interestAmount
         self.loanId = loanId

@@ -262,13 +262,24 @@ private struct iOSActivityView: View {
     @State private var query = ""
     @State private var typeFilter = "all"
     @State private var monthFilter = "all"
+    @State private var paymentFilter = "all"
+    @State private var useRange = false
+    @State private var fromDate = Calendar.current.date(byAdding: .month, value: -1, to: .now) ?? .now
+    @State private var toDate = Date.now
     @State private var editor: EditorSelection?
     @State private var pendingDelete: PendingDelete?
     @State private var scanning = false
 
     var body: some View {
-        let entries = store.activity(matching: query, type: typeFilter, month: monthFilter)
+        let entries = store.activity(matching: query, type: typeFilter, month: monthFilter, payment: paymentFilter,
+                                     from: useRange ? dateString(fromDate) : nil, to: useRange ? dateString(toDate) : nil)
         List {
+            if useRange {
+                Section("Date range") {
+                    DatePicker("From", selection: $fromDate, in: LedgerDate.supportedRange, displayedComponents: .date)
+                    DatePicker("To", selection: $toDate, in: LedgerDate.supportedRange, displayedComponents: .date)
+                }
+            }
             Section {
                 ForEach(entries, id: \.ledgerID) { record in
                     LedgerEntryRow(record: record)
@@ -284,7 +295,7 @@ private struct iOSActivityView: View {
             }
         }
         .navigationTitle("Activity")
-        .searchable(text: $query, prompt: "Search descriptions, payees, notes")
+        .searchable(text: $query, prompt: "Search descriptions, payees, reference IDs, notes")
         .toolbar {
             ToolbarItem(placement: .topBarLeading) {
                 Menu {
@@ -296,8 +307,13 @@ private struct iOSActivityView: View {
                         Text("All dates").tag("all")
                         ForEach(store.activityMonths, id: \.self) { Text(monthLabel($0)).tag($0) }
                     }
+                    Picker("Payment", selection: $paymentFilter) {
+                        Text("All payments").tag("all")
+                        ForEach(LedgerStore.paymentMethods, id: \.self) { Text($0).tag($0) }
+                    }
+                    Toggle("Date range", isOn: $useRange)
                 } label: {
-                    Label("Filter", systemImage: typeFilter == "all" && monthFilter == "all"
+                    Label("Filter", systemImage: typeFilter == "all" && monthFilter == "all" && paymentFilter == "all" && !useRange
                           ? "line.3.horizontal.decrease" : "line.3.horizontal.decrease.circle.fill")
                 }
                 .pickerStyle(.menu)

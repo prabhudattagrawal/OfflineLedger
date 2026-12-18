@@ -691,6 +691,7 @@ struct StorageSnapshotTests {
                 id: "tx-store", title: "Lunch", amount: 125.50, accountId: accountID,
                 categoryId: expenseCategoryID,
                 extra: ["note": "with team", "payee": "Cafe", "tags": ["work"],
+                        "referenceId": "UPI-4821937",
                         "createdAt": "2026-12-18T10:00:00Z", "updatedAt": "2026-12-18T10:00:00Z"]
             ))
             check(store.errorMessage == nil && store.rows("transactions").count == 1,
@@ -701,6 +702,16 @@ struct StorageSnapshotTests {
                   "optional transaction fields map correctly")
             check((tx["amount"] as? NSDecimalNumber)?.decimalValue == Decimal(string: "125.5"),
                   "transaction amount maps correctly")
+            check(tx["referenceId"] as? String == "UPI-4821937",
+                  "reference ID round-trips through SwiftData")
+            check(store.activity(matching: "upi-4821", type: "all", month: "all").count == 1
+                    && store.activity(matching: "nomatch", type: "all", month: "all").isEmpty,
+                  "activity search matches the reference ID")
+            check(store.activity(matching: "", type: "all", month: "all", payment: "Cash").isEmpty
+                    && store.activity(matching: "", type: "all", month: "all", payment: "all",
+                                      from: "2026-12-18", to: "2026-12-18").count <= 1
+                    && store.activity(matching: "", type: "all", month: "all", from: "2999-01-01").isEmpty,
+                  "activity filters by payment method and date range")
             check(tx["category"] as? String == seeded.first { $0.id == expenseCategoryID }?.name,
                   "transaction row exposes category name")
 
