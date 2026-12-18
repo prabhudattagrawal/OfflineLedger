@@ -1,0 +1,7 @@
+// Settings for a build that syncs through iCloud. build-app.sh uses this file
+// when OL_TEAM_ID is set. Normal builds do not use it and stay on this device.
+CODE_SIGNING_ALLOWED = YES
+CODE_SIGN_STYLE = Automatic
+CODE_SIGN_ENTITLEMENTS[sdk=macosx*] = OfflineLedger-Sync-macOS.entitlements
+CODE_SIGN_ENTITLEMENTS[sdk=iphone*] = OfflineLedger-Sync-iOS.entitlements
+LEDGER_CLOUD_SYNC = YES

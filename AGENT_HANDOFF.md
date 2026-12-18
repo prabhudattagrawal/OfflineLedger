@@ -11,7 +11,7 @@ This document is a dense working handoff for another coding agent. It describes 
 - License: MIT, copyright Prabhudatt Agrawal.
 - Bundle identifier: `com.malhuwan.offlineledger` on macOS and iOS.
 - Public repository restriction: never add the forbidden company phrase or an all-rights-reserved notice. The bundle identifier is the only allowed place where that company word appears.
-- Current version file: `1.4.8`, build `34`.
+- Current version file: `1.4.9`, build `35`.
 - M8 commit: `be007aa Implement M8: integration hardening and reviewer fixes`, followed by `Fix M8 review findings`.
 - The previous relevant commit is `d7de0bd Implement M7: SwiftData storage and encrypted snapshots`.
 - Do not push unless the user explicitly asks.
@@ -35,7 +35,7 @@ The app stores data locally with SwiftData at:
 ~/Library/Application Support/OfflineLedger/LedgerStore.store
 ```
 
-CloudKit mirroring is currently `.none`. The UI honestly says CloudKit sync is not enabled. `Sources/Sync/CloudKitSync.swift` remains dormant helper code; it is not wired into the app container or signing entitlements.
+Ad-hoc builds keep data on the device. Builds made with `OL_TEAM_ID` also sync through CloudKit (section 5d). `Sources/Sync/CloudKitSync.swift` supplies the container ID; its record mapping is unused.
 
 ## 3. Important source map
 
@@ -115,13 +115,15 @@ CloudKit mirroring is currently `.none`. The UI honestly says CloudKit sync is n
     - cross-profile category-ID collisions are remapped instead of overwriting target categories;
     - budgets with the same ID merge by timestamp; budgets with different IDs but the same natural key keep the local row;
     - transaction/rule/budget/recurring category references are rewritten after category remapping.
+- `Sources/Sync/LedgerCloudSync.swift`
+  - Build check, sync state, and reload after imports (section 5d).
 - `Sources/Crypto/LedgerCrypto.swift`
   - AES-GCM envelope helpers and bounded PBKDF2.
   - `wrapDataKey`/`unwrapDataKey` and `LedgerKeychain` are currently unused by the app but have tighter validation and are covered by tests.
 - `Sources/Sync/CloudKitSync.swift`
   - Dormant CloudKit record mapping code.
   - M8 made record IDs deterministic and profile-scoped using SHA-256 over record type, profile ID, and model ID. Records also carry `profileID` and `modelID`.
-  - This code is not active because SwiftData uses `cloudKitDatabase: .none` and the entitlements file is empty.
+  - Only `containerIdentifier` and `container` are used. SwiftData does the syncing.
 - `Sources/ReceiptSupport.swift`
   - Receipt parsing, PDF text extraction, OCR support, Foundation Models field-fill helpers.
 - `Sources/Auth/AuthManager.swift`
@@ -239,8 +241,6 @@ Do not commit or push unless the user asks.
 
 ## 5c. iCloud data preparation
 
-CloudKit is still off (`cloudKitDatabase: .none`). Signing and entitlements are unchanged.
-
 1. Models have no unique attributes, and every property is optional or has a default. A test checks this against the generated Core Data model. Keep it true for new properties.
 2. `migrateLocalDataIfNeeded` runs at startup and on `LedgerStore.load()`. It moves rows to the right profile, keeps one copy per (profile, ID), seeds categories, then runs `LedgerStateReconciler`. For copies, the newest wins, then a tombstone, then the larger `generation`.
 3. `LedgerStateReconciler` must give the same result on every device, in any order. It merges categories by type and name (a `default-` ID wins, then the smallest ID) and rewrites references, keeps the newest budget per month and category, and restores a deleted account, loan, or category that a live row still uses. Merging does not change `updatedAt` on the rewritten rows, so a newer edit from another device still wins.
@@ -250,9 +250,20 @@ CloudKit is still off (`cloudKitDatabase: .none`). Signing and entitlements are 
 7. `InvestmentModel.migratedUpdated` exists only for migration. 1.4.8 stores use the name `investmentUpdated` without a rename hint, and SwiftData puts their value there. Do not remove it or the `originalName` hints.
 8. `Tests/fixtures/LedgerStore-1.4.8.store` was written by the `f51c46c` build with invented data. Tests open a copy.
 
-Still needed when CloudKit is turned on: a paid team, the iCloud container, entitlements and signing (ask the user first); `cloudKitDatabase` set to the container; running `LedgerStore.load()` on remote changes; handling a signed-in profile that another device combines; deploying the CloudKit schema; removing very old tombstones; and deciding whether to delete `CloudKitSync.swift`, whose mapping lacks the new fields.
+## 5d. iCloud sync (1.4.9)
+
+1. `LedgerCloudSync.isSupportedBuild` decides whether to sync: Info.plist key `LedgerCloudSync` must be `YES`, and on the Mac the process must also have the iCloud entitlement. Never create a `CKContainer` without this check; it stops an app that lacks the entitlement.
+2. `OfflineLedger-Sync.xcconfig` sets that key, automatic signing, and the two `OfflineLedger-Sync-*.entitlements` files. Only `OL_TEAM_ID=… ./build-app.sh` uses it. The project file has no signing changes.
+3. `makeModelContainer` copies the ledger to `Before iCloud sync` once, opens it with the private database, and falls back to local-only if that fails.
+4. `LedgerCloudMonitor` follows `NSPersistentCloudKitContainer` events and the account status, drives the Settings text, and calls `LedgerStore.reloadAfterCloudImport()` one second after imports pause.
+5. Imports can be partial. `migrateLocalDataIfNeeded(dataMayBePartial:)` must not give an entry a fallback category because its own has not arrived: that change would sync back and overwrite the right one.
+6. If another device combined the signed-in profile, the user is signed out and asked to sign in again.
+
+Still to do: sign with a real team and test two devices; deploy the CloudKit schema to production before distribution (and then switch `aps-environment`); remove very old tombstones; delete the unused mapping in `CloudKitSync.swift`. Known gap: if a deleted account arrives before the deletion of an entry that used it, the account is restored and must be deleted again.
 
 ## 6. Verification status
+
+Re-run for 1.4.9 (section 5d) on 2026-12-18: the test script passed with 213 checks; Mac Debug, Mac Release, and iOS simulator Debug builds succeeded. On clean iPhone 17 simulators, the normal build showed sync "Off", and a build with `OfflineLedger-Sync.xcconfig` opened a 1.4.8 ledger with CloudKit on, kept the copy from before sync, and showed "iCloud unavailable" (no iCloud account). A Mac build with `LEDGER_CLOUD_SYNC=YES` but no entitlement ran without sync. No signing identity was available, so signed builds, the signing path in `build-app.sh`, and syncing itself are untested.
 
 Re-run with section 5c on 2026-12-18: the test script passed with 208 checks, three times in a row; Mac Debug, Mac Release, and iOS simulator Debug builds succeeded. The Mac app (isolated home folder) and the iPhone app (clean iPhone 17 simulator) each opened a copy of the 1.4.8 fixture, kept its data, and merged its duplicate category. Signing in on the simulator showed the right totals. Syncing through iCloud itself is untested.
 
@@ -334,7 +345,7 @@ Then install/launch through Xcode, `devicectl`, or the user’s preferred flow. 
 
 ## 8. Known limitations and dormant code
 
-- CloudKit sync is not enabled. `CloudKitSync.swift` compiles but is not used by the app. The entitlements file is empty.
+- iCloud sync has not been tested with a real team or iCloud account. `OfflineLedger.entitlements` is empty and unused.
 - `wrapDataKey`, `unwrapDataKey`, and `LedgerKeychain` are not used by the current profile-password flow. They are bounded and tested, but still dormant.
 - Legacy Python files remain in the repository tree but are excluded from the native build.
 - The standalone test suite does not directly exercise a SwiftData save failure rollback path because injecting a fetch/save failure is awkward. The code path is wrapped in rollback protection.

@@ -2,9 +2,8 @@
 
 **Repo:** `https://github.com/prabhudattagrawal/OfflineLedger`
 **Bundle ID:** `com.malhuwan.offlineledger`
-**Current release:** 1.4.8 (build 34), commit `f51c46c`
-**Last committed milestone:** M8 / 1.4.8 build 34, commit `be007aa`
-**In progress:** iCloud data preparation, on local branch `wip/icloud-prep`
+**Current release:** 1.4.9 (build 35)
+**Last committed milestone:** 1.4.9 build 35, tag `v1.4.9`
 **Next milestone:** 1.5.0 final release preparation
 **Platform:** macOS 26.0 and iOS 26.0 native SwiftUI apps
 **Detailed working state:** see `AGENT_HANDOFF.md`
@@ -120,13 +119,14 @@
 | Milestone | Version | Focus | Status |
 |---|---|---|---|
 | M1 | 1.4.1 | SwiftData native storage + CryptoKit encryption layer + shared bundle ID | Complete |
-| M2 | 1.4.2 | CloudKit sync container code | Dormant; CloudKit is not enabled |
+| M2 | 1.4.2 | CloudKit sync container code | Replaced by SwiftData sync in 1.4.9 |
 | M3 | 1.4.3 | iOS sign-in / create profile + auth | Complete |
 | M4 | 1.4.4 | iOS SwiftUI core UI | Complete |
 | M5 | 1.4.5 | iOS receipt scan camera + Vision | Complete |
 | M6 | 1.4.6 | Foundation Models iOS field fill | Complete |
 | M7 | 1.4.7 | Mac SwiftData migration + iOS settings export/import | Complete, commit `d7de0bd` |
 | M8 | 1.4.8 | Integration hardening, tests, snapshot/merge fixes, build polish | Code and local tests complete; reviewer re-run and physical iPhone install pending |
+| iCloud sync | 1.4.9 | CloudKit sync in team-signed builds | Code complete; untested with real iCloud |
 | Final | 1.5.0 | Release commit | Planned |
 
 ### iOS Platform Setup (pre-M6, before building for iPhone)
@@ -194,7 +194,8 @@ Before M6 can build for iPhone, the following must be done:
 
 ### iCloud sync
 - Data preparation: done. Models follow CloudKit's rules, duplicates are combined, and every table keeps deletions.
-- Turning sync on: not started. Needs a paid Apple Developer membership, a team ID, and approval to change signing and entitlements.
+- Sync code: done in 1.4.9. It runs only in builds made with `OL_TEAM_ID`.
+- Not done: a signed build and a test with two real devices. Both need a paid Apple Developer membership and a team ID.
 - Remaining steps are in `AGENT_HANDOFF.md` section 5c.
 
 ### 1.5.0 — Final release commit
@@ -209,8 +210,8 @@ Before M6 can build for iPhone, the following must be done:
 | Decision | Value |
 |---|---|
 | Data layer | SwiftData (both Mac and iPhone) |
-| Sync | Not enabled; encrypted snapshot export/import is the current transfer path |
-| CloudKit code | Dormant mapping helpers only; SwiftData uses `cloudKitDatabase: .none` |
+| Sync | SwiftData with a private CloudKit database in team-signed builds; encrypted snapshots otherwise |
+| CloudKit code | `LedgerCloudSync.swift`; `CloudKitSync.swift` supplies only the container ID, its record mapping is unused |
 | Bundle ID | Shared `com.malhuwan.offlineledger` |
 | Encryption | CryptoKit AES-256-GCM; PBKDF2-SHA256 310,000 iterations for snapshot passphrase derivation |
 | Storage format | SwiftData-native + encrypted `.ledgerbackup` snapshots |
@@ -229,7 +230,8 @@ Before M6 can build for iPhone, the following must be done:
 - Encrypted snapshots use a separate passphrase → PBKDF2-SHA256 (310,000 iterations) → AES-256-GCM.
 - Snapshot passphrases are never stored and cannot be recovered.
 - A passwordless profile can be opened by anyone with access to that device.
-- CloudKit key wrapping and automatic cross-device profile unlock are not enabled; use encrypted snapshot export/import to move data.
+- In sync builds, profiles (with password hashes) and rows are stored in the user's private CloudKit database. They are not encrypted with the profile password.
+- Without sync, use encrypted snapshot export/import to move data.
 - Cross-profile snapshot imports require explicit user confirmation and merge categories by natural key rather than overwriting target rows.
 
 ---
@@ -237,7 +239,7 @@ Before M6 can build for iPhone, the following must be done:
 ## Constraints (carried forward)
 
 - No localhost server or `URLSession` in the native app; IPC only
-- Ad-hoc code signing only; no Developer ID or notarization
+- Ad-hoc code signing by default; team signing only through `OL_TEAM_ID`; no Developer ID or notarization
 - Bundle identifier stays `com.malhuwan.offlineledger`
 - Public repo must not contain the forbidden company phrase; the bundle ID is the only allowed "malhuwan" string
 - README, LICENSE, and `.gitignore` edited only when necessary

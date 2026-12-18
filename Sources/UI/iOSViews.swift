@@ -29,6 +29,7 @@ struct LedgerSnapshotDocument: FileDocument {
 // MARK: - iOS Settings view
 
 struct iOSSettingsView: View {
+    @ObservedObject private var cloud = LedgerCloudMonitor.shared
     @Environment(\.modelContext) private var modelContext
     @EnvironmentObject private var auth: AuthManager
     @EnvironmentObject private var store: LedgerStore
@@ -106,7 +107,12 @@ struct iOSSettingsView: View {
 
                 Section("Data health") {
                     LabeledContent("Storage", value: "SwiftData on this iPhone")
-                    LabeledContent("iCloud sync", value: "Not enabled yet")
+                    LabeledContent("iCloud sync") {
+                        VStack(alignment: .trailing) {
+                            Text(cloud.title)
+                            Text(cloud.note).font(.caption)
+                        }
+                    }
                     LabeledContent("Snapshot format", value: "LEDGER-ENC-1")
                     LabeledContent("Transactions", value: "\(store.rows("transactions").count)")
                     LabeledContent("Accounts", value: "\(store.rows("accounts").count)")

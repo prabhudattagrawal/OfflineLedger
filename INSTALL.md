@@ -31,7 +31,7 @@ From the repository root:
 ./build-app.sh
 ```
 
-The script reads `VERSION` (currently 1.4.8, build 34), builds the macOS and iOS
+The script reads `VERSION` (currently 1.4.9, build 35), builds the macOS and iOS
 products, packages icons and resources, applies an ad-hoc signature, verifies
 the bundles, and installs them under:
 
@@ -140,6 +140,42 @@ The repository’s checked-in signing settings remain `CODE_SIGNING_ALLOWED = NO
 for the iOS target. Passing signing overrides on the command line does not
 change the project file.
 
+## Build with iCloud sync
+
+Sync needs a paid Apple Developer membership, because Apple does not allow
+iCloud access in ad-hoc or free-team builds.
+
+1. In Xcode, open Settings > Accounts and add the Apple Account that has the
+   membership.
+2. Connect the iPhone, trust the Mac, and turn on Developer Mode on the iPhone.
+3. Build both apps with your 10-character team ID:
+
+   ```sh
+   OL_TEAM_ID=YOURTEAMID ./build-app.sh
+   ```
+
+   Xcode registers the app ID, the container
+   `iCloud.com.malhuwan.offlineledger`, and the profiles with Apple. If it
+   cannot, create them at developer.apple.com under Certificates, Identifiers &
+   Profiles.
+4. Install the iPhone app. `xcrun devicectl list devices` shows the device ID:
+
+   ```sh
+   xcrun devicectl device install app --device DEVICE_ID "$HOME/Applications/OfflineLedger-iOS.app"
+   ```
+
+5. Sign in to the same Apple Account with iCloud on both devices, then open the
+   app on each. Settings shows the sync state.
+6. Create the profile on one device only. On the other, wait for it to sync and
+   sign in with the same username and password.
+
+Before the first sync, the app copies the ledger to `Before iCloud sync` next to
+the ledger file. Signing out of iCloud can remove synced data from that device;
+it stays in iCloud and on your other devices. Export a snapshot first if unsure.
+
+These builds use CloudKit's development environment. Deploy the schema to
+production in CloudKit Console before distributing the app.
+
 ## Data and network notes
 
 Ledger profiles are stored locally on each device with SwiftData. On macOS the
@@ -148,7 +184,7 @@ Encrypted snapshots exported from Settings use AES-256-GCM with a
 passphrase-derived key and can be imported on another Mac or iPhone to merge
 records. The passphrase is never stored and cannot be recovered.
 
-CloudKit sync is not enabled yet. The app does not require an HTTP server,
+A normal build does not use iCloud. The app does not require an HTTP server,
 local networking, or a bundled Python runtime.
 
 ## Troubleshooting

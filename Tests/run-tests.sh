@@ -16,6 +16,7 @@ echo "Building storage/snapshot tests..."
   "$ROOT/Sources/Models/LedgerRecords.swift" \
   "$ROOT/Sources/Models/LedgerDataService.swift" \
   "$ROOT/Sources/Models/LedgerReconciler.swift" \
+  "$ROOT/Sources/Sync/LedgerCloudSync.swift" \
   "$ROOT/Sources/Sync/LedgerSnapshot.swift" \
   "$ROOT/Sources/Sync/CloudKitSync.swift" \
   "$ROOT/Sources/Crypto/LedgerCrypto.swift" \

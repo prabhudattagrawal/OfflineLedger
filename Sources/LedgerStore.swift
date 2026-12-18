@@ -134,6 +134,29 @@ final class LedgerStore: ObservableObject {
         }
     }
 
+    /// Shows data that arrived from another device.
+    func reloadAfterCloudImport() async {
+        while isBusy {
+            try? await Task.sleep(for: .milliseconds(300))
+        }
+        guard let context = modelContext else { return }
+        do {
+            try LedgerDataService.migrateLocalDataIfNeeded(in: context)
+            guard let id = activeProfileID else { return }
+            let combined = try context.fetch(FetchDescriptor<ProfileModel>(
+                predicate: #Predicate { $0.id == id }
+            )).contains { !$0.mergedIntoProfileID.isEmpty }
+            if combined {
+                auth?.signOut()
+                errorMessage = "This profile was combined with another one that has the same username. Sign in again."
+            } else {
+                try refreshState(profileID: id)
+            }
+        } catch {
+            errorMessage = "Could not load changes from iCloud: \(error.localizedDescription)"
+        }
+    }
+
     func save() async {
         guard signedIn else { return }
         await perform("Saving…") {

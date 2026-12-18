@@ -28,10 +28,12 @@ not require an HTTP server, browser session, or bundled Python runtime.
 Ledger profiles are stored locally on each device with SwiftData. On macOS the
 store is at `~/Library/Application Support/OfflineLedger/LedgerStore.store`.
 Encrypted snapshots use AES-256-GCM with a passphrase-derived key; the
-passphrase is never stored and cannot be recovered. CloudKit sync is not
-enabled yet.
+passphrase is never stored and cannot be recovered. A build signed
+with an Apple Developer team also syncs through your private iCloud database;
+other builds do not use iCloud. iCloud data is not encrypted with your profile
+password or a snapshot passphrase.
 
-To move ledger data between devices, export an encrypted snapshot from Settings
+To move ledger data without iCloud sync, export an encrypted snapshot from Settings
 and import it on the other device with the same snapshot passphrase. Imports
 merge newer records, preserve local entries on ties, and ask for confirmation
 when a snapshot came from a different profile.
@@ -49,7 +51,7 @@ Run the standalone Swift regression suites with:
 
 ## Version
 
-Current app: **1.4.8 (build 34)**.
+Current app: **1.4.9 (build 35)**.
 
 For a detailed architecture and working-state handoff, see
 [AGENT_HANDOFF.md](AGENT_HANDOFF.md).

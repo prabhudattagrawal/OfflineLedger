@@ -346,7 +346,9 @@ private struct SignInView: View {
             VStack(spacing: 7) {
                 Text(createMode ? "Create your profile" : "Welcome to Ledger")
                     .font(.largeTitle.weight(.bold))
-                Text("Your finance data stays on this Mac.")
+                Text(LedgerCloudSync.isActive
+                     ? "Your finance data is kept on this Mac and in your iCloud account."
+                     : "Your finance data stays on this Mac.")
                     .foregroundStyle(.secondary)
             }
             Form {
@@ -1046,6 +1048,7 @@ private struct RecordListView: View {
 
 private struct SettingsView: View {
     @EnvironmentObject private var store: LedgerStore
+    @ObservedObject private var cloud = LedgerCloudMonitor.shared
     @State private var currentPassword = ""
     @State private var newPassword = ""
     @State private var snapshotPassphrase = ""
@@ -1064,7 +1067,7 @@ private struct SettingsView: View {
                 }
                 LazyVGrid(columns: [GridItem(.adaptive(minimum: 190))], spacing: 12) {
                     HealthCard(title: "Storage", value: "SwiftData", note: "On this Mac")
-                    HealthCard(title: "CloudKit sync", value: "Not enabled yet", note: "No iCloud sync is running")
+                    HealthCard(title: "iCloud sync", value: cloud.title, note: cloud.note)
                     HealthCard(title: "Snapshot format", value: "LEDGER-ENC-1", note: "AES-256-GCM · PBKDF2-SHA256")
                     HealthCard(title: "Transactions", value: "\(store.rows("transactions").count)", note: "Current profile")
                     HealthCard(title: "Accounts", value: "\(store.rows("accounts").count)", note: "Active and archived")

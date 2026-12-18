@@ -16,6 +16,7 @@ struct LedgerNativeApp: App {
         auth.modelContext = container?.mainContext
         let store = LedgerStore()
         store.configure(modelContext: container?.mainContext, auth: auth)
+        LedgerCloudMonitor.shared.start { [weak store] in await store?.reloadAfterCloudImport() }
         _store = StateObject(wrappedValue: store)
         _auth = StateObject(wrappedValue: auth)
         _container = State(initialValue: container)
@@ -33,6 +34,7 @@ struct LedgerNativeApp: App {
                         container = newContainer
                         auth.modelContext = newContainer?.mainContext
                         store.configure(modelContext: newContainer?.mainContext, auth: auth)
+                        LedgerCloudMonitor.shared.start { [weak store] in await store?.reloadAfterCloudImport() }
                         if let newContainer {
                             do {
                                 try LedgerDataService.migrateLocalDataIfNeeded(in: newContainer.mainContext)
@@ -72,7 +74,7 @@ struct LedgerNativeApp: App {
                         .applicationVersion: appVersion,
                         .applicationIcon: NSImage(named: "AppIcon")!,
                         .credits: NSAttributedString(
-                            string: "OfflineLedger – Personal Finance\n\nVersion \(appVersion) (Build \(appBuild))\n\nDeveloper: Prabhudatt Agrawal\nAI Agent: OpenAI GPT-6 Luna\nCode Reviewer: DeepSeek V4.1 Flash Free\n\nLocal-first privacy: all data stays on this Mac.",
+                            string: "OfflineLedger – Personal Finance\n\nVersion \(appVersion) (Build \(appBuild))\n\nDeveloper: Prabhudatt Agrawal\nAI Agent: OpenAI GPT-6 Luna\nCode Reviewer: DeepSeek V4.1 Flash Free\n\n\(LedgerCloudSync.isActive ? "Your data is kept on this Mac and in your iCloud account." : "Local-first privacy: all data stays on this Mac.")",
                             attributes: [.font: NSFont.systemFont(ofSize: 11)]
                         )
                     ])
@@ -133,7 +135,11 @@ private struct AppPreferencesView: View {
 
             Section("Privacy & security") {
                 Label("Ledger stores data locally on this Mac.", systemImage: "internaldrive")
-                Label("Ledger does not need internet access for normal use.", systemImage: "wifi.slash")
+                if LedgerCloudSync.isActive {
+                    Label("Ledger also syncs through your iCloud account.", systemImage: "icloud")
+                } else {
+                    Label("Ledger does not need internet access for normal use.", systemImage: "wifi.slash")
+                }
                 Text("Manage your profile password, encrypted data, imports, and exports from the in-app Settings page.")
                     .font(.callout)
                     .foregroundStyle(.secondary)

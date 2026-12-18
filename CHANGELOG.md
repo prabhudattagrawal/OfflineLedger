@@ -4,7 +4,15 @@ All notable changes to OfflineLedger are documented here.
 
 ## [Unreleased]
 
+## [1.4.9] - 2026-12-18
+
 ### Added
+
+- iCloud sync between Mac and iPhone, in builds signed with an Apple Developer
+  team (see INSTALL.md). Other builds keep data on the device, as before.
+- Settings shows the real iCloud sync state on Mac and iPhone.
+- The app keeps one copy of the ledger from before its first sync, in the
+  folder `Before iCloud sync` next to the ledger file.
 
 - iPhone screens for every Mac section. The tab bar has Overview, Activity, and
   More; More opens Accounts, Categories, Budgets, Recurring, Loans,
@@ -24,8 +32,8 @@ All notable changes to OfflineLedger are documented here.
   hides archived accounts.
 - A failed change shows the status "Last change not saved" instead of "Action
   failed".
-- Ledger storage now follows iCloud's data rules. iCloud sync is still off, and
-  ledgers saved by 1.4.7 and 1.4.8 open without losing data.
+- Ledger storage now follows iCloud's data rules. Ledgers saved by 1.4.7 and
+  1.4.8 open without losing data.
 - Duplicate copies of a record, categories with the same type and name, and
   budgets for the same month and category are combined automatically.
 - Profiles with the same username are combined at sign-in, but only those the

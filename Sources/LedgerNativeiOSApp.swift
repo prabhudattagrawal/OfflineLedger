@@ -15,6 +15,7 @@ struct LedgerNativeiOSApp: App {
         auth.modelContext = container?.mainContext
         let store = LedgerStore()
         store.configure(modelContext: container?.mainContext, auth: auth)
+        LedgerCloudMonitor.shared.start { [weak store] in await store?.reloadAfterCloudImport() }
         _store = StateObject(wrappedValue: store)
         _auth = StateObject(wrappedValue: auth)
         _container = State(initialValue: container)
@@ -39,6 +40,7 @@ struct LedgerNativeiOSApp: App {
                         container = newContainer
                         auth.modelContext = newContainer?.mainContext
                         store.configure(modelContext: newContainer?.mainContext, auth: auth)
+                        LedgerCloudMonitor.shared.start { [weak store] in await store?.reloadAfterCloudImport() }
                         if let newContainer {
                             do {
                                 try LedgerDataService.migrateLocalDataIfNeeded(in: newContainer.mainContext)

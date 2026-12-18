@@ -415,22 +415,56 @@ enum LedgerModelContainer {
         ])
     }
 
-    static var modelConfiguration: ModelConfiguration {
+    private static var storeURL: URL {
         let storeDir = URL(fileURLWithPath: NSHomeDirectory())
             .appendingPathComponent("Library/Application Support/OfflineLedger", isDirectory: true)
         try? FileManager.default.createDirectory(at: storeDir, withIntermediateDirectories: true)
-        let storeURL = storeDir.appendingPathComponent("LedgerStore.store")
-        return ModelConfiguration(
-            schema: schema,
-            url: storeURL,
-            allowsSave: true,
-            cloudKitDatabase: .none
-        )
+        return storeDir.appendingPathComponent("LedgerStore.store")
+    }
+
+    private static func modelConfiguration(
+        _ database: ModelConfiguration.CloudKitDatabase
+    ) -> ModelConfiguration {
+        ModelConfiguration(schema: schema, url: storeURL, allowsSave: true, cloudKitDatabase: database)
     }
 
     @MainActor
     static func makeModelContainer() throws -> ModelContainer {
-        try ModelContainer(for: schema, configurations: [modelConfiguration])
+        LedgerCloudSync.isActive = false
+        LedgerCloudSync.startError = nil
+        if LedgerCloudSync.isSupportedBuild {
+            do {
+                try backUpStoreBeforeFirstSync()
+                let container = try ModelContainer(for: schema, configurations: [
+                    modelConfiguration(.private(LedgerCloudKit.containerIdentifier)),
+                ])
+                LedgerCloudSync.isActive = true
+                return container
+            } catch {
+                // Keep the ledger usable on this device.
+                LedgerCloudSync.startError = error.localizedDescription
+            }
+        }
+        return try ModelContainer(for: schema, configurations: [modelConfiguration(.none)])
+    }
+
+    /// Keeps one copy of the ledger from before it was first synced, because
+    /// iCloud removes synced data from a device that signs out.
+    private static func backUpStoreBeforeFirstSync() throws {
+        let files = FileManager.default
+        let folder = storeURL.deletingLastPathComponent()
+            .appendingPathComponent("Before iCloud sync", isDirectory: true)
+        guard files.fileExists(atPath: storeURL.path), !files.fileExists(atPath: folder.path) else { return }
+        let partial = folder.appendingPathExtension("partial")
+        try? files.removeItem(at: partial)
+        try files.createDirectory(at: partial, withIntermediateDirectories: true)
+        for suffix in ["", "-wal", "-shm"] where files.fileExists(atPath: storeURL.path + suffix) {
+            try files.copyItem(
+                at: URL(fileURLWithPath: storeURL.path + suffix),
+                to: partial.appendingPathComponent(storeURL.lastPathComponent + suffix)
+            )
+        }
+        try files.moveItem(at: partial, to: folder)
     }
 
     /// In-memory container for local verification scripts and tests.

@@ -465,6 +465,47 @@ private func softDeleteTest() async throws {
     check(store.errorMessage?.contains("linked") == true, "an account used by a recurring item cannot be deleted")
 }
 
+@MainActor
+private func cloudImportTest() async throws {
+    let (store, auth, context, container) = try await signedInStore("cloud")
+    defer { _ = container }
+    let profileID = auth.currentProfileID ?? ""
+    check(!LedgerCloudSync.isSupportedBuild && !LedgerCloudSync.isActive, "sync stays off in an unsigned build")
+
+    // An entry can arrive from another device before its category does.
+    context.insert(TransactionModel(id: "early", type: "expense", title: "Vet", note: "", amount: 5,
+                                    date: LedgerDate.date(from: "2026-12-01")!, currency: "INR", accountId: "a1",
+                                    categoryId: "pets", createdAt: "2026-12-01T00:00:00Z",
+                                    updatedAt: "2026-12-01T00:00:00Z", profileID: profileID))
+    try context.save()
+    func early() throws -> TransactionModel? {
+        try context.fetch(FetchDescriptor<TransactionModel>()).first { $0.id == "early" }
+    }
+    try LedgerDataService.migrateLocalDataIfNeeded(in: context, dataMayBePartial: true)
+    check(try early()?.categoryId == "pets" && early()?.updatedAt == "2026-12-01T00:00:00Z",
+          "an entry that arrives before its category is left alone")
+    context.insert(CategoryModel(id: "pets", name: "Pets", type: "expense", profileID: profileID))
+    context.insert(AccountModel(id: "a1", name: "Cash", type: "cash", currency: "INR", openingBalance: 1,
+                                openingDate: LedgerDate.date(from: "2026-12-01")!, profileID: profileID))
+    try context.save()
+    await store.reloadAfterCloudImport()
+    check(store.errorMessage == nil && store.rows("accounts").count == 1
+            && string(store.rows("transactions").first?["categoryId"]) == "pets",
+          "data from another device appears without signing in again")
+
+    let other = ProfileModel(id: "other", fullName: "Other", username: "cloud", usernameKey: "cloud",
+                             createdAt: "2026-12-01", passwordHash: "")
+    context.insert(other)
+    try context.fetch(FetchDescriptor<ProfileModel>()).first { $0.id == profileID }?.mergedIntoProfileID = "other"
+    try context.save()
+    await store.reloadAfterCloudImport()
+    check(!auth.isSignedIn && store.errorMessage?.contains("combined") == true,
+          "a profile combined on another device asks to sign in again")
+    let reopened = try await auth.signIn(username: "cloud", password: "")
+    check(try reopened.id == "other" && (LedgerDataService.loadTables(from: context, profileID: "other")["accounts"]?.count) == 1,
+          "signing in again opens the combined profile with its data")
+}
+
 private func reconcileTest() throws {
     var state = try LedgerStateValidator.normalizeState(rawState())
     let old = "2026-12-01T00:00:00Z", new = "2026-12-02T00:00:00Z"
@@ -1696,6 +1737,7 @@ struct StorageSnapshotTests {
             try await sameUsernameTest()
             try await softDeleteTest()
             try reconcileTest()
+            try await cloudImportTest()
         } catch {
             failures += 1
             print("FAIL: iCloud preparation test threw \(error)")

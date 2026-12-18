@@ -464,7 +464,11 @@ enum LedgerDataService {
     /// Assigns pre-isolation rows (empty profileID) to the oldest profile,
     /// removes duplicate copies, seeds default categories once per profile,
     /// and repairs rows so they can be exported/validated.
-    static func migrateLocalDataIfNeeded(in context: ModelContext) throws {
+    /// While iCloud sync is on, an entry can arrive before its category, so
+    /// pass `dataMayBePartial` to leave entries with an unknown category alone.
+    static func migrateLocalDataIfNeeded(
+        in context: ModelContext, dataMayBePartial: Bool = LedgerCloudSync.isActive
+    ) throws {
         let allProfiles = try removeDuplicateProfiles(in: context)
         let mergedProfiles = mergeTargets(allProfiles)
         let profiles = allProfiles.filter { mergedProfiles[$0.id] == nil }.sorted { lhs, rhs in
@@ -556,6 +560,10 @@ enum LedgerDataService {
                     if let categoryID = transaction.categoryId,
                        let category = categoriesByID[categoryID],
                        category.type == expectedType {
+                        continue
+                    }
+                    if dataMayBePartial, let categoryID = transaction.categoryId, !categoryID.isEmpty,
+                       categoriesByID[categoryID] == nil {
                         continue
                     }
                     let category = try fallbackCategory(

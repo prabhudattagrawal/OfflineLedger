@@ -25,6 +25,38 @@ if ! /usr/bin/xcrun --find xcodebuild >/dev/null 2>&1; then
   exit 1
 fi
 
+# With an Apple Developer team ID, the apps are signed for iCloud sync.
+# Without one they are ad-hoc signed and keep data on this device.
+SIGN_ARGS=(CODE_SIGNING_ALLOWED=NO)
+if [ -n "${OL_TEAM_ID:-}" ]; then
+  if ! [[ "$OL_TEAM_ID" =~ ^[A-Z0-9]{10}$ ]]; then
+    echo "OL_TEAM_ID must be a 10-character Apple Developer team ID." >&2
+    exit 1
+  fi
+  SIGN_ARGS=(-xcconfig "$ROOT/OfflineLedger-Sync.xcconfig" -allowProvisioningUpdates "DEVELOPMENT_TEAM=$OL_TEAM_ID")
+fi
+
+# Signs a staged app. Sync builds reuse the identity and entitlements that
+# Xcode gave the built product, because staging changes the bundle.
+sign_staged_app() {
+  local product="$1"
+  local staged="$2"
+  if [ -z "${OL_TEAM_ID:-}" ]; then
+    /usr/bin/codesign --force --deep --sign - "$staged"
+    return
+  fi
+  local identity entitlements
+  identity="$(/usr/bin/codesign -dvv "$product" 2>&1 | sed -n 's/^Authority=//p' | sed -n '1p')"
+  entitlements="$(dirname "$staged")/entitlements.plist"
+  /usr/bin/codesign -d --entitlements "$entitlements" --xml "$product"
+  if [ -z "$identity" ] || [ ! -s "$entitlements" ]; then
+    echo "Xcode did not sign $product for iCloud." >&2
+    exit 1
+  fi
+  /usr/bin/codesign --force --deep --sign "$identity" "$staged"
+  /usr/bin/codesign --force --sign "$identity" --entitlements "$entitlements" "$staged"
+}
+
 # Build and install happen in a staging directory first. The already-installed
 # app is only replaced after the new bundle has been signed and verified, so a
 # failed build or copy cannot delete a working installation.
@@ -61,7 +93,7 @@ swap_staged_app() {
   -scheme LedgerNative \
   -configuration Release \
   -derivedDataPath "$ROOT/build/DerivedData" \
-  CODE_SIGNING_ALLOWED=NO \
+  "${SIGN_ARGS[@]}" \
   build
 
 if [ ! -d "$PRODUCT" ]; then
@@ -89,7 +121,7 @@ fi
 /usr/libexec/PlistBuddy -c "Set :CFBundleVersion $APP_BUILD" "$STAGED_APP/Contents/Info.plist"
 /usr/libexec/PlistBuddy -c "Set :CFBundleIconFile AppIcon" "$STAGED_APP/Contents/Info.plist"
 
-/usr/bin/codesign --force --deep --sign - "$STAGED_APP"
+sign_staged_app "$PRODUCT" "$STAGED_APP"
 /usr/bin/codesign --verify --deep --strict "$STAGED_APP"
 /usr/bin/plutil -lint "$STAGED_APP/Contents/Info.plist"
 test -x "$STAGED_APP/Contents/MacOS/Ledger"
@@ -116,8 +148,7 @@ fi
 
 echo "Installed and verified $APP"
 
-# Build the iOS target for device inspection. This ad-hoc bundle is not a
-# substitute for a proper development-team signing build on a physical iPhone.
+# Build the iOS target. Only a build with OL_TEAM_ID can run on an iPhone.
 echo "Building iOS target..."
 /usr/bin/xcodebuild \
   -project "$ROOT/LedgerNative.xcodeproj" \
@@ -125,7 +156,7 @@ echo "Building iOS target..."
   -configuration Release \
   -sdk iphoneos \
   -derivedDataPath "$ROOT/build/DerivedData" \
-  CODE_SIGNING_ALLOWED=NO \
+  "${SIGN_ARGS[@]}" \
   IPHONEOS_DEPLOYMENT_TARGET=26.0 \
   build
 
@@ -139,7 +170,7 @@ if [ -d "$IOS_PRODUCT" ]; then
   /usr/libexec/PlistBuddy -c "Set :CFBundleIdentifier com.malhuwan.offlineledger" "$IOS_STAGED_APP/Info.plist"
   /usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString $APP_VERSION" "$IOS_STAGED_APP/Info.plist"
   /usr/libexec/PlistBuddy -c "Set :CFBundleVersion $APP_BUILD" "$IOS_STAGED_APP/Info.plist"
-  /usr/bin/codesign --force --deep --sign - "$IOS_STAGED_APP"
+  sign_staged_app "$IOS_PRODUCT" "$IOS_STAGED_APP"
   /usr/bin/codesign --verify --deep --strict "$IOS_STAGED_APP"
   /usr/bin/plutil -lint "$IOS_STAGED_APP/Info.plist"
   test -d "$IOS_STAGED_APP"

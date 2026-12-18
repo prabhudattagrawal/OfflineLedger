@@ -7,6 +7,7 @@ import UIKit
 
 struct AuthView: View {
     @EnvironmentObject private var auth: AuthManager
+    @EnvironmentObject private var store: LedgerStore
     @State private var createMode = false
     @State private var fullName = ""
     @State private var username = ""
@@ -30,7 +31,9 @@ struct AuthView: View {
                 Text(createMode ? "Create your profile" : "Welcome to Ledger")
                     .font(.largeTitle.weight(.bold))
                     .multilineTextAlignment(.center)
-                Text("Your finance data stays on \(deviceName).")
+                Text(LedgerCloudSync.isActive
+                     ? "Your finance data is kept on \(deviceName) and in your iCloud account."
+                     : "Your finance data stays on \(deviceName).")
                     .foregroundStyle(.secondary)
                     .multilineTextAlignment(.center)
             }
@@ -58,7 +61,7 @@ struct AuthView: View {
                 .disabled(isBusy || username.isEmpty || (createMode && fullName.isEmpty))
                 .keyboardShortcut(.defaultAction)
 
-                if let errorMessage = errorMessage {
+                if let errorMessage = errorMessage ?? store.errorMessage {
                     Text(errorMessage)
                         .font(.callout)
                         .foregroundStyle(.red)
@@ -98,6 +101,7 @@ struct AuthView: View {
         guard !isBusy && !username.isEmpty else { return }
         isBusy = true
         errorMessage = nil
+        store.errorMessage = nil
         Task {
             defer { isBusy = false }
 
@@ -119,4 +123,5 @@ struct AuthView: View {
 #Preview {
     AuthView()
         .environmentObject(AuthManager())
+        .environmentObject(LedgerStore())
 }
