@@ -11,6 +11,9 @@ struct LedgerNativeiOSApp: App {
         let container = try? LedgerModelContainer.makeModelContainer()
         let auth = AuthManager()
         auth.modelContext = container?.mainContext
+        if let container {
+            try? LedgerDataService.migrateLocalDataIfNeeded(in: container.mainContext)
+        }
         _auth = StateObject(wrappedValue: auth)
         _container = State(initialValue: container)
     }
@@ -26,6 +29,9 @@ struct LedgerNativeiOSApp: App {
                         let newContainer = try? LedgerModelContainer.makeModelContainer()
                         container = newContainer
                         auth.modelContext = newContainer?.mainContext
+                        if let newContainer {
+                            try? LedgerDataService.migrateLocalDataIfNeeded(in: newContainer.mainContext)
+                        }
                     }
                 }
             }

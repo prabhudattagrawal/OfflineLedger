@@ -158,6 +158,11 @@ struct LedgerRootView: View {
         .tint(.ledgerAccent)
         .onAppear { resizeWindow(signedIn: store.signedIn) }
         .onChange(of: store.signedIn) { _, signedIn in resizeWindow(signedIn: signedIn) }
+        .task(id: auth.currentProfileID) {
+            if auth.isSignedIn {
+                await store.load()
+            }
+        }
         .environment(\.navigateLedgerPage) { page in selection = page }
     }
 
@@ -1407,6 +1412,7 @@ private struct SettingsView: View {
     @EnvironmentObject private var store: LedgerStore
     @State private var currentPassword = ""
     @State private var newPassword = ""
+    @State private var snapshotPassphrase = ""
     @State private var editor: EditorSelection?
     @State private var insightsMonth = String(dateString(.now).prefix(7))
 
@@ -1419,28 +1425,35 @@ private struct SettingsView: View {
                         .foregroundStyle(.secondary)
                 }
                 LazyVGrid(columns: [GridItem(.adaptive(minimum: 190))], spacing: 12) {
-                    HealthCard(title: "Encrypted format", value: "Parquet", note: "AES-256-GCM snapshots")
-                    HealthCard(title: "Primary storage", value: "iCloud Drive", note: "Local daily backups")
+                    HealthCard(title: "Storage", value: "SwiftData", note: "On this Mac")
+                    HealthCard(title: "CloudKit sync", value: "Not enabled yet", note: "No iCloud sync is running")
+                    HealthCard(title: "Snapshot format", value: "LEDGER-ENC-1", note: "AES-256-GCM · PBKDF2-SHA256")
                     HealthCard(title: "Transactions", value: "\(store.rows("transactions").count)", note: "Current profile")
                     HealthCard(title: "Accounts", value: "\(store.rows("accounts").count)", note: "Active and archived")
                     HealthCard(title: "Profile", value: store.profile?["username"] as? String ?? "—", note: store.status)
                 }
-                GroupBox("Data transfer") {
-                    VStack(alignment: .leading, spacing: 14) {
-                        Text("Ledger imports and exports use Parquet files only.")
+                GroupBox("Encrypted snapshots") {
+                    VStack(alignment: .leading, spacing: 12) {
+                        Text("Export an encrypted snapshot of this profile, or import one to merge newer records. Snapshots need a passphrase of at least 8 characters; keep it safe because it cannot be recovered.")
                             .foregroundStyle(.secondary)
+                        SecureField("Snapshot passphrase (8+ characters)", text: $snapshotPassphrase)
+                            .textFieldStyle(.roundedBorder)
+                            .frame(maxWidth: 380)
                         HStack {
-                            Button("Export full ledger…") { Task { await store.export() } }
-                                .buttonStyle(.borderedProminent)
-                            Menu("Export one table") {
-                                ForEach(LedgerTable.allCases) { table in
-                                    Button(table.rawValue) { Task { await store.export(table: table.rawValue) } }
-                                }
+                            Button("Export encrypted snapshot…") {
+                                Task { await store.exportSnapshot(passphrase: snapshotPassphrase) }
                             }
-                            .menuStyle(.borderedButton)
-                            Button("Import files…") { Task { await store.importFiles() } }
-                                .buttonStyle(.bordered)
+                            .buttonStyle(.borderedProminent)
+                            .disabled(store.isBusy)
+                            Button("Import encrypted snapshot…") {
+                                Task { await store.importSnapshotFromPanel(passphrase: snapshotPassphrase) }
+                            }
+                            .buttonStyle(.bordered)
+                            .disabled(store.isBusy)
                         }
+                        Text("The profile password is separate from the snapshot passphrase.")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(.vertical, 6)
@@ -1527,7 +1540,7 @@ private struct SettingsView: View {
                 }
                 GroupBox("Profile password") {
                     VStack(alignment: .leading, spacing: 12) {
-                        Text("Use the same profile username and password to unlock this ledger on another Mac using your iCloud Drive. A profile without a password stays locked to this Mac.")
+                        Text("The profile password controls sign-in on this Mac. Encrypted snapshots use their own passphrase; share that passphrase separately if you restore on another device. A profile without a password can be opened by anyone using this Mac.")
                             .font(.caption)
                             .foregroundStyle(.secondary)
                         SecureField("Current password (if set)", text: $currentPassword)

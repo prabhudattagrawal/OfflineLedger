@@ -1,13 +1,45 @@
 import SwiftUI
 import SwiftData
+import UniformTypeIdentifiers
+
+// MARK: - Snapshot document for file exporter
+
+struct LedgerSnapshotDocument: FileDocument {
+    static var readableContentTypes: [UTType] { [.data] }
+
+    var data: Data
+
+    init(data: Data) {
+        self.data = data
+    }
+
+    init(configuration: ReadConfiguration) throws {
+        guard let contents = configuration.file.regularFileContents else {
+            throw CocoaError(.fileReadCorruptFile)
+        }
+        data = contents
+    }
+
+    func fileWrapper(configuration: WriteConfiguration) throws -> FileWrapper {
+        FileWrapper(regularFileWithContents: data)
+    }
+}
 
 // MARK: - iOS Settings view
 
 struct iOSSettingsView: View {
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.modelContext) private var modelContext
     @EnvironmentObject private var auth: AuthManager
     @Query private var profiles: [ProfileModel]
     @State private var showChangePassword = false
+    @State private var snapshotPassphrase = ""
+    @State private var exportDocument: LedgerSnapshotDocument?
+    @State private var showExporter = false
+    @State private var showImporter = false
+    @State private var backupBusy = false
+    @State private var backupMessage: String?
+    @State private var backupError: String?
 
     private var profile: ProfileModel? {
         guard let id = auth.currentProfileID else { return nil }
@@ -33,6 +65,35 @@ struct iOSSettingsView: View {
                     .disabled(profile == nil)
                 }
 
+                Section("Encrypted backup") {
+                    SecureField("Snapshot passphrase (8+ characters)", text: $snapshotPassphrase)
+                        .textContentType(.newPassword)
+                    Button("Export encrypted snapshot") {
+                        exportSnapshot()
+                    }
+                    .disabled(backupBusy || profile == nil)
+                    Button("Import encrypted snapshot") {
+                        startImport()
+                    }
+                    .disabled(backupBusy || profile == nil)
+                    if backupBusy {
+                        ProgressView()
+                    }
+                    if let backupMessage {
+                        Text(backupMessage)
+                            .font(.footnote)
+                            .foregroundStyle(.secondary)
+                    }
+                    if let backupError {
+                        Text(backupError)
+                            .font(.footnote)
+                            .foregroundStyle(.red)
+                    }
+                    Text("Snapshots are encrypted with AES-256-GCM using your passphrase. Keep it safe; it cannot be recovered. Importing merges newer records and keeps local entries.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+
                 Section("Storage") {
                     LabeledContent("Location", value: "On this iPhone")
                     LabeledContent("iCloud sync", value: "Not enabled yet")
@@ -56,6 +117,39 @@ struct iOSSettingsView: View {
             .sheet(isPresented: $showChangePassword) {
                 ChangePasswordView()
             }
+            .fileExporter(
+                isPresented: $showExporter,
+                document: exportDocument,
+                contentType: .data,
+                defaultFilename: LedgerSnapshot.suggestedFilename()
+            ) { result in
+                exportDocument = nil
+                switch result {
+                case .success:
+                    backupError = nil
+                    backupMessage = "Encrypted snapshot exported."
+                case .failure(let error):
+                    backupMessage = nil
+                    backupError = "Could not export the snapshot: \(error.localizedDescription)"
+                }
+            }
+            .fileImporter(
+                isPresented: $showImporter,
+                allowedContentTypes: [.data],
+                allowsMultipleSelection: false
+            ) { result in
+                switch result {
+                case .success(let urls):
+                    guard let url = urls.first else {
+                        backupError = "No snapshot file was selected."
+                        return
+                    }
+                    importSnapshot(from: url)
+                case .failure(let error):
+                    backupMessage = nil
+                    backupError = "Could not open the snapshot: \(error.localizedDescription)"
+                }
+            }
         }
     }
 
@@ -64,13 +158,80 @@ struct iOSSettingsView: View {
         let name = profile.fullName.trimmingCharacters(in: .whitespacesAndNewlines)
         return name.isEmpty ? "—" : name
     }
+
+    private func validatePassphrase() -> Bool {
+        backupError = nil
+        backupMessage = nil
+        guard snapshotPassphrase.count >= LedgerSnapshot.minimumPassphraseLength else {
+            backupError = LedgerSnapshotError.passphraseTooShort.localizedDescription
+            return false
+        }
+        return true
+    }
+
+    private func exportSnapshot() {
+        guard !backupBusy, validatePassphrase(),
+              let profileID = auth.currentProfileID else { return }
+        let passphrase = snapshotPassphrase
+        backupBusy = true
+        Task { @MainActor in
+            defer { backupBusy = false }
+            do {
+                let data = try LedgerDataService.exportSnapshot(
+                    from: modelContext, profileID: profileID, passphrase: passphrase
+                )
+                exportDocument = LedgerSnapshotDocument(data: data)
+                showExporter = true
+            } catch {
+                backupMessage = nil
+                backupError = error.localizedDescription
+            }
+        }
+    }
+
+    private func startImport() {
+        guard !backupBusy, validatePassphrase() else { return }
+        showImporter = true
+    }
+
+    private func importSnapshot(from url: URL) {
+        guard let profileID = auth.currentProfileID else {
+            backupError = "Sign in again to import a snapshot."
+            return
+        }
+        let passphrase = snapshotPassphrase
+        backupBusy = true
+        backupError = nil
+        backupMessage = nil
+        Task { @MainActor in
+            defer { backupBusy = false }
+            let accessed = url.startAccessingSecurityScopedResource()
+            defer { if accessed { url.stopAccessingSecurityScopedResource() } }
+            do {
+                let data = try Data(contentsOf: url)
+                let counts = try LedgerDataService.importSnapshot(
+                    into: modelContext, profileID: profileID,
+                    data: data, passphrase: passphrase
+                )
+                let summary = counts.keys.sorted().compactMap { key -> String? in
+                    guard let value = counts[key], value > 0 else { return nil }
+                    return "\(key): \(value)"
+                }.joined(separator: ", ")
+                backupMessage = summary.isEmpty
+                    ? "Snapshot merged; no new changes."
+                    : "Imported \(summary)."
+            } catch {
+                backupMessage = nil
+                backupError = error.localizedDescription
+            }
+        }
+    }
 }
 
 // MARK: - Change password
 
 struct ChangePasswordView: View {
     @Environment(\.dismiss) private var dismiss
-    @Environment(\.modelContext) private var modelContext
     @EnvironmentObject private var auth: AuthManager
     @Query private var profiles: [ProfileModel]
 
@@ -134,64 +295,21 @@ struct ChangePasswordView: View {
 
     private func save() {
         guard !isBusy else { return }
-        guard let profile else {
-            errorMessage = "Sign in again to change the password."
-            return
-        }
         if newPassword != confirmPassword {
             errorMessage = "The new passwords do not match."
             return
         }
-        if !newPassword.isEmpty {
-            do {
-                try auth.validatePassword(newPassword)
-            } catch {
-                errorMessage = error.localizedDescription
-                return
-            }
-        }
-
-        let storedHash = profile.passwordHash
-        let enteredCurrent = currentPassword
-        let newValue = newPassword
+        let current = currentPassword
+        let updated = newPassword
         isBusy = true
         errorMessage = nil
-
         Task {
             defer { isBusy = false }
-
-            if !storedHash.isEmpty {
-                let verified = await Task.detached(priority: .userInitiated) {
-                    AuthPassword.verify(enteredCurrent, against: storedHash)
-                }.value
-                guard verified else {
-                    errorMessage = "Current password is incorrect."
-                    return
-                }
-            }
-
-            let newHash: String
-            if newValue.isEmpty {
-                newHash = ""
-            } else {
-                do {
-                    newHash = try await Task.detached(priority: .userInitiated) {
-                        try AuthPassword.hash(newValue)
-                    }.value
-                } catch {
-                    errorMessage = "Could not secure the new password: \(error.localizedDescription)"
-                    return
-                }
-            }
-
-            profile.passwordHash = newHash
-            profile.updatedAt = .now
             do {
-                try modelContext.save()
+                try await auth.changePassword(current: current, new: updated)
                 dismiss()
             } catch {
-                modelContext.rollback()
-                errorMessage = "Could not save the password: \(error.localizedDescription)"
+                errorMessage = error.localizedDescription
             }
         }
     }

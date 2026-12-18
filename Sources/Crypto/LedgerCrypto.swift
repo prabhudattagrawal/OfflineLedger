@@ -26,7 +26,8 @@ enum LedgerCrypto {
         result.reserveCapacity(encryptedMagic.count + nonceSize + sealed.ciphertext.count)
         result.append(encryptedMagic)
         result.append(sealed.nonce.data)
-        result.append(sealed.ciphertext) // ciphertext already includes the GCM tag
+        result.append(sealed.ciphertext)
+        result.append(sealed.tag)
         return result
     }
 
@@ -102,7 +103,7 @@ enum LedgerCrypto {
             "iterations": String(wrapIterations),
             "salt": saltData.base64EncodedString(),
             "nonce": sealed.nonce.data.base64EncodedString(),
-            "ciphertext": sealed.ciphertext.base64EncodedString(), // includes GCM tag
+            "ciphertext": (sealed.ciphertext + sealed.tag).base64EncodedString(), // ciphertext || tag
         ]
     }
 

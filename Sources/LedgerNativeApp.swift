@@ -16,6 +16,7 @@ struct LedgerNativeApp: App {
         auth.modelContext = container?.mainContext
         _auth = StateObject(wrappedValue: auth)
         _container = State(initialValue: container)
+        store.configure(modelContext: container?.mainContext, auth: auth)
     }
 
     var body: some Scene {
@@ -29,6 +30,7 @@ struct LedgerNativeApp: App {
                         let newContainer = try? LedgerModelContainer.makeModelContainer()
                         container = newContainer
                         auth.modelContext = newContainer?.mainContext
+                        store.configure(modelContext: newContainer?.mainContext, auth: auth)
                     }
                 }
             }

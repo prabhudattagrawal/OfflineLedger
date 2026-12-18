@@ -251,6 +251,7 @@ final class AuthManager: ObservableObject {
         )
         context.insert(profile)
         do {
+            try LedgerModelContainer.ensureDefaultCategories(for: profile.id, in: context)
             try context.save()
         } catch {
             context.rollback()
@@ -259,6 +260,62 @@ final class AuthManager: ObservableObject {
 
         beginSession(for: profile.id)
         return profile
+    }
+
+    // MARK: - Change password
+
+    /// Verifies the current password (when one is set) and updates the stored
+    /// hash. An empty new password makes the profile passwordless.
+    func changePassword(current: String, new: String) async throws {
+        try checkSession()
+        guard let context = modelContext,
+              let profileID = currentProfileID else {
+            throw AuthError.sessionExpired
+        }
+        if !new.isEmpty {
+            try validatePassword(new)
+        }
+        let target = profileID
+        let found: [ProfileModel]
+        do {
+            found = try context.fetch(FetchDescriptor<ProfileModel>(
+                predicate: #Predicate { $0.id == target }
+            ))
+        } catch {
+            throw AuthError.unknown("Could not read the profile store: \(error.localizedDescription)")
+        }
+        guard let profile = found.first else {
+            throw AuthError.sessionExpired
+        }
+        if !profile.passwordHash.isEmpty {
+            let storedHash = profile.passwordHash
+            let entered = current
+            let verified = await Task.detached(priority: .userInitiated) {
+                AuthPassword.verify(entered, against: storedHash)
+            }.value
+            guard verified else { throw AuthError.wrongPassword }
+        }
+
+        let newHash: String
+        if new.isEmpty {
+            newHash = ""
+        } else {
+            do {
+                newHash = try await Task.detached(priority: .userInitiated) {
+                    try AuthPassword.hash(new)
+                }.value
+            } catch {
+                throw AuthError.unknown("Could not secure the password: \(error.localizedDescription)")
+            }
+        }
+        profile.passwordHash = newHash
+        profile.updatedAt = .now
+        do {
+            try context.save()
+        } catch {
+            context.rollback()
+            throw AuthError.unknown("Could not save the password: \(error.localizedDescription)")
+        }
     }
 }
 

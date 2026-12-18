@@ -10,11 +10,8 @@ native macOS app bundle on your Mac.
   ```sh
   xcode-select -p
   ```
-- Python 3.9 or newer, installed as a framework-based Python distribution.
-  The official macOS installer from [python.org](https://www.python.org/downloads/macos/)
-  is one option.
-- Internet access during the first build if the app's bundled Python
-  environment needs to download `pyarrow` and `cryptography`.
+
+No Python runtime is required; the app uses SwiftData and CryptoKit.
 
 Apple Vision receipt scanning is included. Tesseract OCR is optional; to bundle
 it, install both `tesseract` and `dylibbundler` with Homebrew before building.
@@ -29,9 +26,8 @@ cd OfflineLedger
 ./build-app.sh
 ```
 
-The script builds version 1.3.0 (build 24), prepares the private Python runtime,
-packages the icon and app resources, applies an ad-hoc signature, and verifies
-the resulting bundle at:
+The script builds version 1.4.7 (build 33), packages the icon and app resources,
+applies an ad-hoc signature, and verifies the resulting bundle at:
 
 ```text
 ~/Applications/OfflineLedger.app
@@ -48,29 +44,19 @@ identified developer, macOS may ask you to confirm that you want to open it.
 
 ## Data and network notes
 
-Ledger profiles and encrypted snapshots are stored primarily in iCloud Drive at
-`~/Library/Mobile Documents/com~apple~CloudDocs/Ledger/Data`. Encrypted daily
-backups are kept locally under `~/Library/Application Support/Ledger/Backups/`,
-and the device encryption key is cached at
-`~/Library/Application Support/Ledger/data.key`. The first launch copies an
-existing local ledger from `~/Library/Application Support/Ledger/Data/` into
-iCloud Drive and leaves the old local copy in place for recovery.
-
-Use the same profile username and password on another Mac signed in to the same
-iCloud Drive to unlock the ledger there. The password is required on other Macs;
-a password-protected key copy is stored in iCloud Drive. iCloud Drive syncing is
-eventual, so avoid editing the same profile on two Macs at the same time.
-
-The native app uses a private local Python subprocess bridge; it does not need an
-HTTP server. Internet access is used by first-time dependency setup and by
-iCloud Drive syncing; ordinary ledger operations do not open an HTTP listener.
+Ledger profiles are stored locally on this Mac with SwiftData at
+`~/Library/Application Support/OfflineLedger/LedgerStore.store`. Encrypted
+snapshots exported from Settings use AES-256-GCM with a passphrase-derived key
+and can be imported on another Mac or iPhone to merge records. The passphrase is
+never stored and cannot be recovered. CloudKit sync is not enabled yet, and the
+app does not require an HTTP server or bundled Python runtime.
 
 ## Troubleshooting
 
 - If Xcode is not found, install full Xcode and select it with
   `sudo xcode-select -s /Applications/Xcode.app/Contents/Developer`.
-- If runtime preparation fails, verify that `python3` is installed and that the
-  build machine can reach PyPI to install the packages in
-  `Resources/LedgerRuntime/requirements.txt`.
+- If the build fails, verify that full Xcode is selected and run
+  `xcodebuild -project LedgerNative.xcodeproj -scheme LedgerNative build` to
+  inspect the compiler output.
 - To use a different output folder, set `LEDGER_DESTINATION` to that directory
   before running `build-app.sh`.

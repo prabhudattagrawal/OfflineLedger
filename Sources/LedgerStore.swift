@@ -1,13 +1,9 @@
+import Combine
+import Foundation
+import SwiftData
 #if os(macOS)
 import AppKit
-#elseif os(iOS)
-import UIKit
 #endif
-import Darwin
-import Foundation
-import Combine
-import Security
-import UniformTypeIdentifiers
 
 enum LedgerTable: String, CaseIterable, Identifiable {
     case transactions
@@ -28,386 +24,396 @@ final class LedgerStore: ObservableObject {
     @Published private(set) var profile: [String: Any]?
     @Published private(set) var revision = ""
     @Published private(set) var isBusy = false
-    @Published private(set) var status = "Connect to Ledger"
+    @Published private(set) var status = "Sign in to Ledger"
     @Published var errorMessage: String?
-    var signedIn: Bool { profile != nil }
 
+    var modelContext: ModelContext?
+    var auth: AuthManager?
     private var profileID: String?
 
+    var signedIn: Bool {
+        if let auth {
+            return auth.isSignedIn && profile != nil
+        }
+        return profile != nil
+    }
+
+    func configure(modelContext: ModelContext?, auth: AuthManager?) {
+        self.modelContext = modelContext
+        self.auth = auth
+    }
+
     func startup() async {
-        do {
-            #if os(macOS)
-            let python = try Self.privateRuntime().python
-            if !FileManager.default.isExecutableFile(atPath: python.path) {
-                let launcher = Bundle.main.resourceURL!.appendingPathComponent("setup-private-runtime.sh")
-                let process = Process()
-                process.executableURL = URL(fileURLWithPath: "/bin/bash")
-                process.arguments = [launcher.path]
-                process.standardOutput = FileHandle.nullDevice
-                process.standardError = FileHandle.nullDevice
-                try process.run()
-                process.waitUntilExit()
-                guard process.terminationStatus == 0 else {
-                    throw LedgerError.message("Could not prepare Ledger’s private data engine. Check internet access and retry.")
-                }
+        guard let context = modelContext else {
+            status = "Sign in to Ledger"
+            return
+        }
+        try? LedgerDataService.migrateLocalDataIfNeeded(in: context)
+        if let id = auth?.currentProfileID, auth?.isSignedIn == true {
+            do {
+                try refreshState(profileID: id)
+                status = "Saved on this Mac"
+            } catch {
+                errorMessage = error.localizedDescription
             }
-            _ = try Self.bridge(["action": "profiles"])
-            _ = try? Self.bridge(["action": "maintenance"])
-            #else
-            // iOS: no Python bridge; use CloudKit sync instead
+        } else {
             status = "Sign in to Ledger"
-            #endif
-            status = "Sign in to Ledger"
-        } catch {
-            #if os(iOS)
-            // On iOS, bridge errors are expected - use CloudKit instead
-            status = "Sign in to Ledger"
-            #else
-            errorMessage = error.localizedDescription
-            #endif
         }
     }
 
+    // MARK: - Account/session operations
+
     func signIn(username: String, password: String) async {
         await perform("Signing in…") {
-            let result = try Self.bridge([
-                "action": "signin",
-                "username": username.trimmingCharacters(in: .whitespacesAndNewlines),
-                "password": password,
-            ])
-            profileID = result["profileID"] as? String
-            try loadState()
+            guard let auth else { throw LedgerError.message("Sign in is unavailable.") }
+            let profileModel = try await auth.signIn(username: username, password: password)
+            try refreshState(profileID: profileModel.id)
+            status = "Saved on this Mac"
         }
     }
 
     func createProfile(fullName: String, username: String, password: String) async {
         await perform("Creating profile…") {
-            let result = try Self.bridge([
-                "action": "create",
-                "fullName": fullName.trimmingCharacters(in: .whitespacesAndNewlines),
-                "username": username.trimmingCharacters(in: .whitespacesAndNewlines),
-                "password": password,
-            ])
-            profileID = result["profileID"] as? String
-            try loadState()
+            guard let auth else { throw LedgerError.message("Sign in is unavailable.") }
+            let profileModel = try await auth.createProfile(fullName: fullName, username: username, password: password)
+            try refreshState(profileID: profileModel.id)
+            status = "Saved on this Mac"
         }
     }
 
     func load() async {
-        await perform("Loading data…") {
-            try loadState()
+        await perform("Loading ledger…") {
+            guard let id = activeProfileID else {
+                throw LedgerError.message("Sign in to Ledger again.")
+            }
+            try refreshState(profileID: id)
+            status = "Saved on this Mac"
         }
-    }
-
-    private func loadState() throws {
-        guard let profileID else { throw LedgerError.message("Sign in to Ledger again.") }
-        let response = try Self.bridge(["action": "state", "profileID": profileID])
-        guard let data = response["data"] as? [String: [[String: Any]]] else {
-            throw LedgerError.message("Ledger returned an invalid data snapshot.")
-        }
-        tables = data
-        profile = response["profile"] as? [String: Any]
-        revision = response["revision"] as? String ?? ""
-        status = "Saved to iCloud Drive"
     }
 
     func save() async {
         guard signedIn else { return }
         await perform("Saving…") {
-            guard let profileID else { throw LedgerError.message("Sign in to Ledger again.") }
-            let response = try Self.bridge([
-                "action": "save",
-                "profileID": profileID,
-                "revision": revision,
-                "data": tables,
-            ])
-            revision = response["revision"] as? String ?? revision
-            status = "Saved to iCloud Drive"
+            guard let context = modelContext else {
+                throw LedgerError.message("Sign in to Ledger again.")
+            }
+            do {
+                try context.save()
+            } catch {
+                context.rollback()
+                throw LedgerError.message("Could not save ledger data: \(error.localizedDescription)")
+            }
+            status = "Saved on this Mac"
         }
+    }
+
+    func signOut() async {
+        auth?.signOut()
+        profileID = nil
+        profile = nil
+        tables = [:]
+        revision = ""
+        status = "Signed out"
+        errorMessage = nil
+    }
+
+    func changePassword(current: String, new: String) async {
+        await perform("Updating password…") {
+            guard let auth else { throw LedgerError.message("Sign in to Ledger again.") }
+            try await auth.changePassword(current: current, new: new)
+            if let id = auth.currentProfileID {
+                try refreshState(profileID: id)
+            }
+            status = "Password updated"
+        }
+    }
+
+    // MARK: - Native receipt/category helpers
+
+    func suggestCategory(merchant: String, description: String) async -> String? {
+        guard activeProfileID != nil else { return nil }
+        return LedgerCategorySuggestion.suggest(
+            merchant: merchant,
+            description: description,
+            tables: tables
+        )
+    }
+
+    func extractReceiptFields(from text: String) async -> [String: String] {
+        await Task.detached(priority: .utility) {
+            LedgerReceiptExtractor.extract(from: text)
+        }.value
+    }
+
+    // MARK: - Dictionary facade
+
+    func rows(_ table: String) -> [[String: Any]] {
+        tables[table] ?? []
+    }
+
+    func rowsForEditor(_ table: String) -> [[String: Any]] {
+        rows(table)
     }
 
     func add(_ table: LedgerTable, record: [String: Any]) async {
         await upsert(table, record: record)
     }
 
-    func suggestCategory(merchant: String, description: String) async -> String? {
-        guard let profileID else { return nil }
-        return await Task.detached(priority: .utility) {
-            guard let result = try? Self.bridge([
-                "action": "categorize",
-                "profileID": profileID,
-                "merchant": merchant,
-                "description": description,
-            ]) else { return nil }
-            return result["categoryID"] as? String
-        }.value
-    }
-
-    func extractReceiptFields(from text: String) async -> [String: String] {
-        await Task.detached(priority: .utility) {
-            guard let result = try? Self.bridge([
-                "action": "receiptFields",
-                "text": text,
-            ]) else { return [:] }
-            return result.reduce(into: [String: String]()) { fields, item in
-                if let value = item.value as? String {
-                    fields[item.key] = value
-                }
-            }
-        }.value
-    }
-
     func upsert(_ table: LedgerTable, record: [String: Any]) async {
-        let id = record["id"] as? String ?? UUID().uuidString.lowercased()
-        if var rows = tables[table.rawValue],
-           let index = rows.firstIndex(where: { ($0["id"] as? String) == id }) {
-            rows[index] = record
-            tables[table.rawValue] = rows
-        } else {
-            tables[table.rawValue, default: []].append(record)
+        var incoming = record
+        let id = (incoming["id"] as? String).flatMap { $0.isEmpty ? nil : $0 }
+            ?? UUID().uuidString.lowercased()
+        incoming["id"] = id
+        await mutate("Saving…") { state in
+            var rows = state[table.rawValue] ?? []
+            var merged: [String: Any] = [:]
+            if let index = rows.firstIndex(where: { ($0["id"] as? String) == id }) {
+                merged = rows[index]
+                rows.remove(at: index)
+            }
+            for (key, value) in incoming { merged[key] = value }
+            merged["id"] = id
+            rows.append(merged)
+            state[table.rawValue] = rows.sorted { stringID($0) < stringID($1) }
         }
-        await save()
     }
 
     func update(_ table: LedgerTable, id: String, record: [String: Any]) async {
-        guard var rows = tables[table.rawValue],
-              let index = rows.firstIndex(where: { ($0["id"] as? String) == id }) else { return }
-        rows[index] = record
-        tables[table.rawValue] = rows
-        await save()
-    }
-
-    func delete(_ table: LedgerTable, id: String) async {
-        if table == .accounts,
-           rows("transactions").contains(where: {
-               ($0["accountId"] as? String) == id || ($0["transferToAccountId"] as? String) == id
-           }) || rows("emis").contains(where: { ($0["accountId"] as? String) == id })
-            || rows("investments").contains(where: { ($0["accountId"] as? String) == id }) {
-            errorMessage = "This account is linked to ledger records. Archive it instead."
-            return
-        }
-        if table == .categories,
-           rows("transactions").contains(where: { ($0["categoryId"] as? String) == id })
-            || rows("recurring").contains(where: { ($0["categoryId"] as? String) == id })
-            || rows("budgets").contains(where: { ($0["categoryId"] as? String) == id })
-            || rows("categoryRules").contains(where: { ($0["categoryId"] as? String) == id }) {
-            errorMessage = "This category is linked to ledger records. Archive it instead."
-            return
-        }
-        if table == .emis, rows("transactions").contains(where: { ($0["loanId"] as? String) == id }) {
-            errorMessage = "This loan has linked EMI payments and cannot be deleted."
-            return
-        }
-        if table == .investments, rows("transactions").contains(where: { ($0["transferId"] as? String) == id }) {
-            errorMessage = "This investment has a linked funding transfer and cannot be deleted."
-            return
-        }
-        if table == .transactions {
-            let plan = deletionPlan(for: id)
-            guard plan.allowed else {
-                errorMessage = plan.message
-                return
+        await mutate("Saving…") { state in
+            guard var rows = state[table.rawValue],
+                  let index = rows.firstIndex(where: { ($0["id"] as? String) == id }) else {
+                throw LedgerError.message("Entry not found.")
             }
-            tables["transactions"] = rows("transactions").filter {
-                !plan.removedIDs.contains($0["id"] as? String ?? "")
-            }
-            if let loanID = plan.loanID,
-               let balance = plan.restoredLoanBalance,
-               var loans = tables["emis"],
-               let index = loans.firstIndex(where: { ($0["id"] as? String) == loanID }) {
-                loans[index]["balance"] = balance
-                tables["emis"] = loans
-            }
-        } else {
-            tables[table.rawValue] = rows(table.rawValue).filter {
-                ($0["id"] as? String) != id
-            }
+            var merged = rows[index]
+            for (key, value) in record { merged[key] = value }
+            merged["id"] = id
+            rows[index] = merged
+            state[table.rawValue] = rows
         }
-        await save()
-    }
-
-    func rows(_ table: String) -> [[String: Any]] {
-        tables[table] ?? []
-    }
-
-    func signOut() async {
-        profileID = nil
-        tables = [:]
-        profile = nil
-        revision = ""
-        status = "Signed out"
-    }
-
-    func changePassword(current: String, new: String) async {
-        guard profile?["username"] is String else { return }
-        await perform("Updating password…") {
-            guard let profileID else { throw LedgerError.message("Sign in to Ledger again.") }
-            _ = try Self.bridge([
-                "action": "password",
-                "profileID": profileID,
-                "currentPassword": current,
-                "newPassword": new,
-            ])
-            status = "Password updated"
-        }
-    }
-
-    func export(table: String? = nil) async {
-        do {
-            guard let profileID else { throw LedgerError.message("Sign in to Ledger again.") }
-            let response = try Self.bridge(["action": "export", "profileID": profileID, "table": table ?? ""])
-            guard let encoded = response["data"] as? String,
-                  let data = Data(base64Encoded: encoded) else {
-                throw LedgerError.message("Ledger returned an invalid export.")
-            }
-            #if os(macOS)
-            let panel = NSSavePanel()
-            panel.nameFieldStringValue = response["filename"] as? String ?? "ledger-export.zip"
-            panel.allowedContentTypes = [.data, .zip]
-            guard panel.runModal() == .OK, let url = panel.url else { return }
-            try data.write(to: url, options: .atomic)
-            #else
-            // iOS: export to Files app - stub for now, save to Documents
-            let documentsDir = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
-            let url = documentsDir.appendingPathComponent(response["filename"] as? String ?? "ledger-export.zip")
-            try data.write(to: url, options: .atomic)
-            #endif
-            status = "Export saved"
-        } catch {
-            errorMessage = error.localizedDescription
-        }
-    }
-
-    func importFiles() async {
-        #if os(macOS)
-        let panel = NSOpenPanel()
-        panel.allowedContentTypes = [.data, .zip]
-        panel.allowsMultipleSelection = true
-        guard panel.runModal() == .OK, !panel.urls.isEmpty else { return }
-        await perform("Importing…") {
-            guard let profileID else { throw LedgerError.message("Sign in to Ledger again.") }
-            let files = try panel.urls.map { url -> [String: String] in
-                let accessed = url.startAccessingSecurityScopedResource()
-                defer { if accessed { url.stopAccessingSecurityScopedResource() } }
-                return ["name": url.lastPathComponent, "data": try Data(contentsOf: url).base64EncodedString()]
-            }
-            let result = try Self.bridge(["action": "import", "profileID": profileID, "files": files])
-            try loadState()
-            let imported = (result["imported"] as? [String: Int] ?? [:])
-                .sorted { $0.key < $1.key }
-                .map { "\($0.key): \($0.value)" }
-                .joined(separator: ", ")
-            status = "Imported \(imported)"
-        }
-        #else
-        // iOS: import from Files app - stub for now
-        status = "Import not yet available on iOS"
-        #endif
     }
 
     func replaceTable(_ table: String, rows: [[String: Any]]) async {
-        tables[table] = rows
-        await save()
+        guard LedgerSchema.tables.contains(table) else {
+            errorMessage = "Unknown ledger table."
+            return
+        }
+        await mutate("Saving…") { state in
+            state[table] = rows
+        }
     }
-
-    func rowsForEditor(_ table: String) -> [[String: Any]] { rows(table) }
 
     func saveRecurringPost(transactions: [[String: Any]], recurring: [[String: Any]]) async {
-        tables["transactions"] = transactions
-        tables["recurring"] = recurring
-        await save()
+        await mutate("Posting recurring entries…") { state in
+            state["transactions"] = transactions
+            state["recurring"] = recurring
+        }
     }
 
-    nonisolated private static func privateRuntime() throws -> (python: URL, sitePackages: URL) {
-        guard let resources = Bundle.main.resourceURL else {
-            throw LedgerError.message("Ledger’s private data engine is missing. Reinstall the native app and open it again.")
-        }
-        let versions = resources.appendingPathComponent("Python3.framework/Versions")
-        let available = (try? FileManager.default.contentsOfDirectory(atPath: versions.path)) ?? []
-        guard let version = available.first(where: {
-            FileManager.default.isExecutableFile(
-                atPath: versions.appendingPathComponent($0).appendingPathComponent("bin/python3").path)
-        }) else {
-            throw LedgerError.message("Ledger’s private data engine is missing. Reinstall the native app and open it again.")
-        }
-        let python = versions.appendingPathComponent(version).appendingPathComponent("bin/python3")
-        return (python, resources.appendingPathComponent("Runtime/site-packages"))
-    }
+    func delete(_ table: LedgerTable, id: String) async {
+        await mutate("Deleting…") { state in
+            let transactions = state["transactions"] ?? []
+            if table == .accounts {
+                if transactions.contains(where: {
+                    ($0["accountId"] as? String) == id || ($0["transferToAccountId"] as? String) == id
+                }) || (state["emis"] ?? []).contains(where: { ($0["accountId"] as? String) == id })
+                    || (state["investments"] ?? []).contains(where: { ($0["accountId"] as? String) == id }) {
+                    throw LedgerError.message("This account is linked to ledger records. Archive it instead.")
+                }
+            }
+            if table == .categories {
+                if transactions.contains(where: { ($0["categoryId"] as? String) == id })
+                    || (state["recurring"] ?? []).contains(where: { ($0["categoryId"] as? String) == id })
+                    || (state["budgets"] ?? []).contains(where: { ($0["categoryId"] as? String) == id })
+                    || (state["categoryRules"] ?? []).contains(where: { ($0["categoryId"] as? String) == id }) {
+                    throw LedgerError.message("This category is linked to ledger records. Archive it instead.")
+                }
+            }
+            if table == .emis, transactions.contains(where: { ($0["loanId"] as? String) == id }) {
+                throw LedgerError.message("This loan has linked EMI payments and cannot be deleted.")
+            }
+            if table == .investments, transactions.contains(where: { ($0["transferId"] as? String) == id }) {
+                throw LedgerError.message("This investment has a linked funding transfer and cannot be deleted.")
+            }
 
-    nonisolated private static func bridge(_ payload: [String: Any]) throws -> [String: Any] {
-        #if os(macOS)
-        let runtimePaths = try privateRuntime()
-        guard let resources = Bundle.main.resourceURL else {
-            throw LedgerError.message("Ledger’s private data engine is missing. Reinstall the native app and open it again.")
-        }
-        let home = FileManager.default.homeDirectoryForCurrentUser
-        let support = home.appendingPathComponent("Library/Application Support/Ledger")
-        let iCloudData = home.appendingPathComponent(
-            "Library/Mobile Documents/com~apple~CloudDocs/Ledger/Data"
-        )
-        let localBackups = support.appendingPathComponent("Backups")
-        let python = runtimePaths.python
-        let runtime = resources.appendingPathComponent("LedgerRuntime")
-        let script = resources.appendingPathComponent("native-bridge.py")
-        guard FileManager.default.isExecutableFile(atPath: python.path),
-              FileManager.default.fileExists(atPath: runtime.appendingPathComponent("server.py").path),
-              FileManager.default.isReadableFile(atPath: script.path) else {
-            throw LedgerError.message("Ledger’s private data engine is missing. Reinstall the native app and open it again.")
-        }
-        let process = Process()
-        let input = Pipe()
-        let output = Pipe()
-        let errors = Pipe()
-        process.executableURL = python
-        process.arguments = [script.path]
-        process.environment = ProcessInfo.processInfo.environment.merging([
-            "LEDGER_RUNTIME": runtime.path,
-            "PYTHONPATH": runtimePaths.sitePackages.path,
-            "PYTHONHOME": python.deletingLastPathComponent().deletingLastPathComponent().path,
-            "LEDGER_DATA_DIR": iCloudData.path,
-            "LEDGER_BACKUP_DIR": localBackups.path,
-        ]) { _, replacement in replacement }
-        process.standardInput = input
-        process.standardOutput = output
-        process.standardError = errors
-        let timeout = DispatchSource.makeTimerSource(queue: DispatchQueue.global(qos: .utility))
-        timeout.schedule(deadline: .now() + 30)
-        timeout.setEventHandler {
-            if process.isRunning {
-                process.terminate()
+            if table == .transactions {
+                let plan = try deletionPlan(for: id, state: state)
+                state["transactions"] = transactions.filter {
+                    !plan.removedIDs.contains($0["id"] as? String ?? "")
+                }
+                if let loanID = plan.loanID, let balance = plan.restoredLoanBalance,
+                   var loans = state["emis"],
+                   let index = loans.firstIndex(where: { ($0["id"] as? String) == loanID }) {
+                    loans[index]["balance"] = NSDecimalNumber(decimal: balance)
+                    state["emis"] = loans
+                }
+            } else {
+                state[table.rawValue] = (state[table.rawValue] ?? []).filter {
+                    ($0["id"] as? String) != id
+                }
             }
         }
+    }
+
+    private struct DeletionPlan {
+        var removedIDs: Set<String> = []
+        var loanID: String?
+        var restoredLoanBalance: Decimal?
+    }
+
+    private func deletionPlan(for id: String, state: [String: [[String: Any]]]) throws -> DeletionPlan {
+        let transactions = state["transactions"] ?? []
+        guard let item = transactions.first(where: { ($0["id"] as? String) == id }) else {
+            throw LedgerError.message("Entry not found.")
+        }
+        if (state["investments"] ?? []).contains(where: { ($0["transferId"] as? String) == id }) {
+            throw LedgerError.message("This transfer funds an investment. Update the investment before deleting it.")
+        }
+        if transactions.contains(where: { ($0["relatedTransactionId"] as? String) == id }) {
+            throw LedgerError.message("Delete linked refunds first, then delete this entry.")
+        }
+        let fees = transactions.filter {
+            ($0["type"] as? String) == "expense" && ($0["transferId"] as? String) == id
+        }
+        var plan = DeletionPlan(removedIDs: Set([id] + fees.compactMap { $0["id"] as? String }))
+        if (item["type"] as? String) == "emi",
+           let loanID = item["loanId"] as? String,
+           let principal = LedgerStateValidator.decimalFromAny(item["principalAmount"]),
+           let loan = (state["emis"] ?? []).first(where: { ($0["id"] as? String) == loanID }),
+           let balance = LedgerStateValidator.decimalFromAny(loan["balance"]) {
+            var sum = balance + principal
+            var rounded = Decimal()
+            NSDecimalRound(&rounded, &sum, 2, .plain)
+            plan.loanID = loanID
+            plan.restoredLoanBalance = rounded
+        }
+        return plan
+    }
+
+    // MARK: - Snapshot export/import
+
+    @discardableResult
+    func exportSnapshot(passphrase: String) async -> Bool {
+        guard !isBusy else {
+            errorMessage = "Ledger is already finishing another request. Wait briefly and try again."
+            return false
+        }
+        isBusy = true
+        errorMessage = nil
+        status = "Preparing encrypted snapshot…"
+        defer { isBusy = false }
         do {
-            try process.run()
-            timeout.resume()
-            let request = try JSONSerialization.data(withJSONObject: payload, options: [.fragmentsAllowed, .sortedKeys])
-            input.fileHandleForWriting.write(request)
-            input.fileHandleForWriting.write(Data([0x0A]))
-            try? input.fileHandleForWriting.close()
-            let responseData = output.fileHandleForReading.readDataToEndOfFile()
-            let errorData = errors.fileHandleForReading.readDataToEndOfFile()
-            process.waitUntilExit()
-            timeout.cancel()
-            guard process.terminationStatus == 0,
-                  let envelope = try JSONSerialization.jsonObject(with: responseData) as? [String: Any] else {
-                let detail = String(data: errorData, encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines)
-                throw LedgerError.message(detail?.isEmpty == false ? detail! : "Ledger’s private data engine failed.")
+            guard let context = modelContext, let id = activeProfileID else {
+                throw LedgerError.message("Sign in to Ledger again.")
             }
-            guard envelope["ok"] as? Bool == true else {
-                throw LedgerError.message(envelope["error"] as? String ?? "Ledger operation failed.")
+            let data = try LedgerDataService.exportSnapshot(
+                from: context, profileID: id, passphrase: passphrase
+            )
+            #if os(macOS)
+            let panel = NSSavePanel()
+            panel.nameFieldStringValue = LedgerSnapshot.suggestedFilename()
+            panel.allowedContentTypes = [.data]
+            guard panel.runModal() == .OK, let url = panel.url else {
+                status = "Export cancelled"
+                return false
             }
-            return envelope["result"] as? [String: Any] ?? [:]
-        } catch let error as LedgerError {
-            timeout.cancel()
-            throw error
+            try data.write(to: url, options: .atomic)
+            #else
+            _ = data
+            throw LedgerError.message("Use the iOS Settings export button.")
+            #endif
+            status = "Encrypted snapshot saved"
+            return true
         } catch {
-            timeout.cancel()
-            throw LedgerError.message("Could not run Ledger’s private data engine: \(error.localizedDescription)")
+            status = "Action failed"
+            errorMessage = error.localizedDescription
+            return false
         }
-        #else
-        // iOS: bridge not yet implemented - use CloudKit sync instead
-        throw LedgerError.message("iOS bridge not yet implemented.")
-        #endif
+    }
+
+    #if os(macOS)
+    @discardableResult
+    func importSnapshotFromPanel(passphrase: String) async -> Bool {
+        let panel = NSOpenPanel()
+        panel.allowedContentTypes = [.data]
+        panel.allowsMultipleSelection = false
+        panel.canChooseDirectories = false
+        guard panel.runModal() == .OK, let url = panel.url else {
+            status = "Import cancelled"
+            return false
+        }
+        let accessed = url.startAccessingSecurityScopedResource()
+        defer { if accessed { url.stopAccessingSecurityScopedResource() } }
+        do {
+            let data = try Data(contentsOf: url)
+            return await importSnapshot(data: data, filename: url.lastPathComponent, passphrase: passphrase)
+        } catch {
+            errorMessage = "Could not read the selected snapshot: \(error.localizedDescription)"
+            return false
+        }
+    }
+    #endif
+
+    @discardableResult
+    func importSnapshot(data: Data, filename: String, passphrase: String) async -> Bool {
+        guard !isBusy else {
+            errorMessage = "Ledger is already finishing another request. Wait briefly and try again."
+            return false
+        }
+        isBusy = true
+        errorMessage = nil
+        status = "Importing encrypted snapshot…"
+        defer { isBusy = false }
+        do {
+            guard let context = modelContext, let id = activeProfileID else {
+                throw LedgerError.message("Sign in to Ledger again.")
+            }
+            let counts = try LedgerDataService.importSnapshot(
+                into: context, profileID: id, data: data, passphrase: passphrase
+            )
+            try refreshState(profileID: id)
+            let summary = counts.keys.sorted().compactMap { key -> String? in
+                guard let value = counts[key], value > 0 else { return nil }
+                return "\(key): \(value)"
+            }.joined(separator: ", ")
+            status = summary.isEmpty
+                ? "Snapshot merged; no new changes"
+                : "Imported \(summary)"
+            return true
+        } catch {
+            status = "Action failed"
+            errorMessage = error.localizedDescription
+            return false
+        }
+    }
+
+    // MARK: - Core mutation
+
+    private func mutate(_ message: String, _ transform: (inout [String: [[String: Any]]]) throws -> Void) async {
+        guard !isBusy else {
+            errorMessage = "Ledger is already finishing another request. Wait briefly and try again."
+            return
+        }
+        isBusy = true
+        errorMessage = nil
+        status = message
+        defer { isBusy = false }
+        do {
+            guard let context = modelContext, let id = activeProfileID else {
+                throw LedgerError.message("Sign in to Ledger again.")
+            }
+            var state = try LedgerStateValidator.normalizeState(tables)
+            let previous = state
+            try transform(&state)
+            let normalized = try LedgerStateValidator.normalizeState(state)
+            try LedgerDataService.persist(
+                tables: normalized, previous: previous, into: context, profileID: id
+            )
+            try refreshState(profileID: id)
+            status = "Saved on this Mac"
+        } catch {
+            status = "Action failed"
+            errorMessage = error.localizedDescription
+        }
     }
 
     private func perform(_ message: String, operation: () async throws -> Void) async {
@@ -427,49 +433,34 @@ final class LedgerStore: ObservableObject {
         }
     }
 
-    private struct DeletionPlan {
-        var allowed: Bool
-        var message: String
-        var removedIDs: Set<String> = []
-        var loanID: String?
-        var restoredLoanBalance: Double?
+    private var activeProfileID: String? {
+        auth?.currentProfileID ?? profileID
     }
 
-    private func deletionPlan(for id: String) -> DeletionPlan {
-        let transactions = rows("transactions")
-        guard let item = transactions.first(where: { ($0["id"] as? String) == id }) else {
-            return DeletionPlan(allowed: false, message: "Entry not found.")
+    private func refreshState(profileID id: String) throws {
+        guard let context = modelContext else {
+            throw LedgerError.message("Sign in to Ledger again.")
         }
-        if rows("investments").contains(where: { ($0["transferId"] as? String) == id }) {
-            return DeletionPlan(
-                allowed: false,
-                message: "This transfer funds an investment. Update the investment before deleting it."
-            )
+        let target = id
+        let profiles = try context.fetch(FetchDescriptor<ProfileModel>(
+            predicate: #Predicate { $0.id == target }
+        ))
+        guard let profileModel = profiles.first else {
+            throw LedgerError.message("Sign in to Ledger again.")
         }
-        if transactions.contains(where: { ($0["relatedTransactionId"] as? String) == id }) {
-            return DeletionPlan(
-                allowed: false,
-                message: "Delete linked refunds first, then delete this entry."
-            )
-        }
-        let fees = transactions.filter {
-            ($0["type"] as? String) == "expense" && ($0["transferId"] as? String) == id
-        }
-        var plan = DeletionPlan(
-            allowed: true,
-            message: "",
-            removedIDs: Set([id] + fees.compactMap { $0["id"] as? String }
-            )
-        )
-        if item["type"] as? String == "emi",
-           let loanID = item["loanId"] as? String,
-           let principal = number(item["principalAmount"]),
-           let loan = rows("emis").first(where: { ($0["id"] as? String) == loanID }),
-           let balance = number(loan["balance"]) {
-            plan.loanID = loanID
-            plan.restoredLoanBalance = ((balance + principal) * 100).rounded() / 100
-        }
-        return plan
+        profileID = profileModel.id
+        profile = [
+            "id": profileModel.id,
+            "fullName": profileModel.fullName,
+            "username": profileModel.username,
+            "hasPassword": !profileModel.passwordHash.isEmpty,
+        ]
+        tables = try LedgerDataService.loadTables(from: context, profileID: profileModel.id)
+        revision = ISO8601DateFormatter().string(from: .now)
+    }
+
+    private func stringID(_ row: [String: Any]) -> String {
+        row["id"] as? String ?? ""
     }
 }
 

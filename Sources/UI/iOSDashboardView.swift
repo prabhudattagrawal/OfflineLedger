@@ -28,8 +28,14 @@ struct iOSDashboardView: View {
         return profiles.first { $0.id == id }
     }
 
+    private var profileID: String { auth.currentProfileID ?? "" }
+
+    private var profileAccounts: [AccountModel] {
+        accounts.filter { $0.profileID == profileID }
+    }
+
     private var activeTransactions: [TransactionModel] {
-        transactions.filter { $0.deletedAt == nil }
+        transactions.filter { $0.profileID == profileID && $0.deletedAt == nil }
     }
 
     private var displayName: String {
@@ -41,7 +47,7 @@ struct iOSDashboardView: View {
     var body: some View {
         let balances = computeBalances()
         let totals = currencyTotals(from: balances)
-        let activeAccounts = accounts.filter { !$0.archived }
+        let activeAccounts = profileAccounts.filter { !$0.archived }
 
         NavigationStack {
             List {
@@ -95,11 +101,11 @@ struct iOSDashboardView: View {
                 }
 
                 Section("Accounts") {
-                    if accounts.isEmpty {
+                    if profileAccounts.isEmpty {
                         Text("No accounts yet.")
                             .foregroundStyle(.secondary)
                     } else {
-                        ForEach(accounts, id: \.id) { account in
+                        ForEach(profileAccounts, id: \.id) { account in
                             HStack {
                                 VStack(alignment: .leading, spacing: 2) {
                                     Text(account.name)
@@ -168,13 +174,13 @@ struct iOSDashboardView: View {
     }
 
     private func accountName(for id: String) -> String {
-        accounts.first { $0.id == id }?.name ?? "Unknown account"
+        profileAccounts.first { $0.id == id }?.name ?? "Unknown account"
     }
 
     /// Computes every account balance in a single pass over the transactions.
     private func computeBalances() -> [String: Decimal] {
         var result: [String: Decimal] = [:]
-        for account in accounts {
+        for account in profileAccounts {
             result[account.id] = account.openingBalance
         }
         for transaction in activeTransactions {
@@ -203,7 +209,7 @@ struct iOSDashboardView: View {
 
     private func currencyTotals(from balances: [String: Decimal]) -> [CurrencyTotal] {
         var totals: [String: Decimal] = [:]
-        for account in accounts where account.includeInNetWorth && !account.archived {
+        for account in profileAccounts where account.includeInNetWorth && !account.archived {
             totals[account.currency, default: 0] += balances[account.id] ?? account.openingBalance
         }
         return totals
@@ -287,8 +293,14 @@ struct ActivityListView: View {
     @State private var query = ""
     @State private var errorMessage: String?
 
+    private var profileID: String { auth.currentProfileID ?? "" }
+
+    private var profileTransactions: [TransactionModel] {
+        transactions.filter { $0.profileID == profileID && $0.deletedAt == nil }
+    }
+
     private var filtered: [TransactionModel] {
-        let active = transactions.filter { $0.deletedAt == nil }
+        let active = profileTransactions
         let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return active }
         return active.filter {
@@ -302,7 +314,7 @@ struct ActivityListView: View {
     var body: some View {
         List {
             if filtered.isEmpty {
-                Text(transactions.isEmpty ? "No transactions yet." : "No transactions match “\(query)”.")
+                Text(profileTransactions.isEmpty ? "No transactions yet." : "No transactions match “\(query)”.")
                     .foregroundStyle(.secondary)
             } else {
                 ForEach(filtered, id: \.id) { transaction in
@@ -334,11 +346,11 @@ struct ActivityListView: View {
     }
 
     private func accountName(for id: String) -> String {
-        accounts.first { $0.id == id }?.name ?? "Unknown account"
+        accounts.first { $0.profileID == profileID && $0.id == id }?.name ?? "Unknown account"
     }
 
     private func delete(_ transaction: TransactionModel) {
-        guard auth.enforceSessionValidity() else { return }
+        guard auth.enforceSessionValidity(), transaction.profileID == profileID else { return }
         let now = ISO8601DateFormatter().string(from: Date())
         transaction.deletedAt = now
         transaction.updatedAt = now
@@ -358,12 +370,19 @@ struct AddAccountView: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.modelContext) private var modelContext
     @EnvironmentObject private var auth: AuthManager
+    @Query private var accounts: [AccountModel]
     @State private var accountName = ""
-    @State private var accountType = "Cash"
+    @State private var accountType = "cash"
     @State private var openingBalance = ""
     @State private var errorMessage: String?
 
-    private let accountTypes = ["Cash", "Bank", "Credit Card", "Wallet", "Other"]
+    private let accountTypes: [(label: String, value: String)] = [
+        ("Cash", "cash"),
+        ("Bank", "savings"),
+        ("Credit Card", "credit-card"),
+        ("Wallet", "wallet"),
+        ("Other", "custom"),
+    ]
 
     var body: some View {
         NavigationStack {
@@ -372,8 +391,8 @@ struct AddAccountView: View {
                     TextField("Account name", text: $accountName)
                         .noAutocapitalization()
                     Picker("Type", selection: $accountType) {
-                        ForEach(accountTypes, id: \.self) { type in
-                            Text(type).tag(type)
+                        ForEach(accountTypes, id: \.value) { type in
+                            Text(type.label).tag(type.value)
                         }
                     }
                     TextField("Opening balance (INR)", text: $openingBalance)
@@ -415,6 +434,10 @@ struct AddAccountView: View {
             errorMessage = "Enter a valid opening balance, for example 1000 or 1000.50."
             return
         }
+        guard let profileID = auth.currentProfileID, !profileID.isEmpty else {
+            errorMessage = "Sign in again to add an account."
+            return
+        }
         let account = AccountModel(
             id: UUID().uuidString.lowercased(),
             name: name,
@@ -424,7 +447,8 @@ struct AddAccountView: View {
             openingDate: Date(),
             includeInNetWorth: true,
             archived: false,
-            sortOrder: 0
+            sortOrder: Int64(accounts.filter { $0.profileID == profileID }.count),
+            profileID: profileID
         )
         modelContext.insert(account)
         do {
@@ -454,13 +478,15 @@ struct AddTransactionView: View {
     @State private var categoryID = ""
     @State private var errorMessage: String?
 
+    private var profileID: String { auth.currentProfileID ?? "" }
+
     private var activeAccounts: [AccountModel] {
-        accounts.filter { !$0.archived }
+        accounts.filter { $0.profileID == profileID && !$0.archived }
     }
 
     private var availableCategories: [CategoryModel] {
         categories.filter {
-            $0.type == transactionType || $0.type.isEmpty || $0.type == "both"
+            $0.profileID == profileID && !$0.archived && $0.type == transactionType
         }
     }
 
@@ -468,6 +494,7 @@ struct AddTransactionView: View {
         !title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
             && (ledgerParseDecimal(amount) ?? 0) > 0
             && activeAccounts.contains { $0.id == accountID }
+            && availableCategories.contains { $0.id == categoryID }
     }
 
     var body: some View {
@@ -500,10 +527,14 @@ struct AddTransactionView: View {
                             }
                         }
                     }
-                    Picker("Category", selection: $categoryID) {
-                        Text("None").tag("")
-                        ForEach(availableCategories, id: \.id) { category in
-                            Text(category.name).tag(category.id)
+                    if availableCategories.isEmpty {
+                        Text("No categories available for this transaction type.")
+                            .foregroundStyle(.secondary)
+                    } else {
+                        Picker("Category", selection: $categoryID) {
+                            ForEach(availableCategories, id: \.id) { category in
+                                Text(category.name).tag(category.id)
+                            }
                         }
                     }
                 }
@@ -523,10 +554,13 @@ struct AddTransactionView: View {
                 if accountID.isEmpty {
                     accountID = activeAccounts.first?.id ?? ""
                 }
+                if !availableCategories.contains(where: { $0.id == categoryID }) {
+                    categoryID = availableCategories.first?.id ?? ""
+                }
             }
             .onChange(of: transactionType) { _, _ in
                 if !availableCategories.contains(where: { $0.id == categoryID }) {
-                    categoryID = ""
+                    categoryID = availableCategories.first?.id ?? ""
                 }
             }
             .alert("Could Not Save", isPresented: Binding(
@@ -555,6 +589,14 @@ struct AddTransactionView: View {
             errorMessage = "Choose an account. If there are none, add an account first."
             return
         }
+        guard let category = availableCategories.first(where: { $0.id == categoryID }) else {
+            errorMessage = "Choose a category for this transaction."
+            return
+        }
+        guard let profileID = auth.currentProfileID, !profileID.isEmpty else {
+            errorMessage = "Sign in again to add a transaction."
+            return
+        }
         let now = ISO8601DateFormatter().string(from: Date())
         let transaction = TransactionModel(
             id: UUID().uuidString.lowercased(),
@@ -565,7 +607,7 @@ struct AddTransactionView: View {
             date: date,
             currency: account.currency,
             accountId: account.id,
-            categoryId: categoryID.isEmpty ? nil : categoryID,
+            categoryId: category.id,
             subcategory: nil,
             payee: nil,
             tags: [],
@@ -584,7 +626,8 @@ struct AddTransactionView: View {
             transferToAccountId: nil,
             relatedTransactionId: nil,
             generation: UUID(),
-            syncUpdatedAt: Date()
+            syncUpdatedAt: Date(),
+            profileID: profileID
         )
         modelContext.insert(transaction)
         do {

@@ -404,7 +404,9 @@ struct ReceiptResultView: View {
     let onSaved: () -> Void
 
     @Environment(\.modelContext) private var modelContext
-    @Query(sort: \AccountModel.name) private var accounts: [AccountModel]
+    @EnvironmentObject private var auth: AuthManager
+    @Query(sort: \AccountModel.name) private var storedAccounts: [AccountModel]
+    @Query(sort: \CategoryModel.name) private var storedCategories: [CategoryModel]
 
     @State private var merchant: String
     @State private var details: String
@@ -421,6 +423,16 @@ struct ReceiptResultView: View {
         _details = State(initialValue: draft.description)
         _amountText = State(initialValue: draft.amount)
         _date = State(initialValue: ledgerParseISODate(draft.date) ?? Date())
+    }
+
+    private var profileID: String { auth.currentProfileID ?? "" }
+
+    private var accounts: [AccountModel] {
+        storedAccounts.filter { $0.profileID == profileID }
+    }
+
+    private var expenseCategories: [CategoryModel] {
+        storedCategories.filter { $0.profileID == profileID && $0.type == "expense" && !$0.archived }
     }
 
     private var trimmedTitle: String {
@@ -510,8 +522,20 @@ struct ReceiptResultView: View {
             errorMessage = "Enter a total greater than zero, for example 250 or 250.50."
             return
         }
+        guard auth.enforceSessionValidity() else {
+            errorMessage = "Your session expired. Sign in again."
+            return
+        }
         guard let account = accounts.first(where: { $0.id == accountID }) else {
             errorMessage = "Choose an account. If there are none, add an account from the dashboard first."
+            return
+        }
+        guard let category = expenseCategories.first else {
+            errorMessage = "No expense category is available for this profile."
+            return
+        }
+        guard !profileID.isEmpty else {
+            errorMessage = "Sign in again to save this receipt."
             return
         }
 
@@ -526,7 +550,7 @@ struct ReceiptResultView: View {
             date: date,
             currency: account.currency,
             accountId: account.id,
-            categoryId: nil,
+            categoryId: category.id,
             subcategory: nil,
             payee: trimmedMerchant.isEmpty ? nil : trimmedMerchant,
             tags: ["receipt"],
@@ -545,7 +569,8 @@ struct ReceiptResultView: View {
             transferToAccountId: nil,
             relatedTransactionId: nil,
             generation: UUID(),
-            syncUpdatedAt: Date()
+            syncUpdatedAt: Date(),
+            profileID: profileID
         )
         modelContext.insert(transaction)
         do {

@@ -33,7 +33,7 @@ final class ProfileModel: LedgerProfile {
 
 @Model
 final class TransactionModel: LedgerTransaction {
-    @Attribute(.unique) var id: String
+    var id: String
     var type: String
     var title: String
     var note: String
@@ -61,6 +61,7 @@ final class TransactionModel: LedgerTransaction {
     var relatedTransactionId: String?
     var generation: UUID
     var syncUpdatedAt: Date
+    var profileID: String = ""
 
     init(id: String, type: String, title: String, note: String, amount: Decimal,
          date: Date, currency: String, accountId: String, categoryId: String? = nil,
@@ -70,7 +71,7 @@ final class TransactionModel: LedgerTransaction {
          deletedAt: String? = nil, principalAmount: Decimal? = nil, interestAmount: Decimal? = nil,
          loanId: String? = nil, transferId: String? = nil,
          transferToAccountId: String? = nil, relatedTransactionId: String? = nil,
-         generation: UUID = UUID(), syncUpdatedAt: Date = .now) {
+         generation: UUID = UUID(), syncUpdatedAt: Date = .now, profileID: String = "") {
         self.id = id
         self.type = type
         self.title = title
@@ -99,6 +100,7 @@ final class TransactionModel: LedgerTransaction {
         self.relatedTransactionId = relatedTransactionId
         self.generation = generation
         self.syncUpdatedAt = syncUpdatedAt
+        self.profileID = profileID
     }
 }
 
@@ -106,7 +108,7 @@ final class TransactionModel: LedgerTransaction {
 
 @Model
 final class AccountModel: LedgerAccount {
-    @Attribute(.unique) var id: String
+    var id: String
     var name: String
     var type: String
     var currency: String
@@ -117,10 +119,12 @@ final class AccountModel: LedgerAccount {
     var sortOrder: Int64
     var generation: UUID
     var syncUpdatedAt: Date
+    var profileID: String = ""
 
     init(id: String, name: String, type: String, currency: String, openingBalance: Decimal,
          openingDate: Date, includeInNetWorth: Bool = true, archived: Bool = false,
-         sortOrder: Int64 = 0, generation: UUID = UUID(), syncUpdatedAt: Date = .now) {
+         sortOrder: Int64 = 0, generation: UUID = UUID(), syncUpdatedAt: Date = .now,
+         profileID: String = "") {
         self.id = id
         self.name = name
         self.type = type
@@ -132,6 +136,7 @@ final class AccountModel: LedgerAccount {
         self.sortOrder = sortOrder
         self.generation = generation
         self.syncUpdatedAt = syncUpdatedAt
+        self.profileID = profileID
     }
 }
 
@@ -139,16 +144,18 @@ final class AccountModel: LedgerAccount {
 
 @Model
 final class CategoryModel: LedgerCategory {
-    @Attribute(.unique) var id: String
+    var id: String
     var name: String
     var type: String
     var archived: Bool
     var sortOrder: Int64
     var generation: UUID
     var syncUpdatedAt: Date
+    var profileID: String = ""
 
     init(id: String, name: String, type: String, archived: Bool = false,
-         sortOrder: Int64 = 0, generation: UUID = UUID(), syncUpdatedAt: Date = .now) {
+         sortOrder: Int64 = 0, generation: UUID = UUID(), syncUpdatedAt: Date = .now,
+         profileID: String = "") {
         self.id = id
         self.name = name
         self.type = type
@@ -156,6 +163,7 @@ final class CategoryModel: LedgerCategory {
         self.sortOrder = sortOrder
         self.generation = generation
         self.syncUpdatedAt = syncUpdatedAt
+        self.profileID = profileID
     }
 }
 
@@ -163,7 +171,7 @@ final class CategoryModel: LedgerCategory {
 
 @Model
 final class CategoryRuleModel: LedgerCategoryRule {
-    @Attribute(.unique) var id: String
+    var id: String
     var pattern: String
     var matchType: String
     var categoryId: String
@@ -171,10 +179,11 @@ final class CategoryRuleModel: LedgerCategoryRule {
     var enabled: Bool
     var generation: UUID
     var syncUpdatedAt: Date
+    var profileID: String = ""
 
     init(id: String, pattern: String, matchType: String, categoryId: String,
          priority: Int = 0, enabled: Bool = true, generation: UUID = UUID(),
-         syncUpdatedAt: Date = .now) {
+         syncUpdatedAt: Date = .now, profileID: String = "") {
         self.id = id
         self.pattern = pattern
         self.matchType = matchType
@@ -183,6 +192,7 @@ final class CategoryRuleModel: LedgerCategoryRule {
         self.enabled = enabled
         self.generation = generation
         self.syncUpdatedAt = syncUpdatedAt
+        self.profileID = profileID
     }
 }
 
@@ -190,7 +200,7 @@ final class CategoryRuleModel: LedgerCategoryRule {
 
 @Model
 final class BudgetModel: LedgerBudget {
-    @Attribute(.unique) var id: String
+    var id: String
     var period: String
     var categoryId: String
     var amount: Decimal
@@ -198,10 +208,11 @@ final class BudgetModel: LedgerBudget {
     var alertThresholds: [Int]
     var generation: UUID
     var syncUpdatedAt: Date
+    var profileID: String = ""
 
     init(id: String, period: String, categoryId: String, amount: Decimal,
          rollover: Bool = false, alertThresholds: [Int] = [], generation: UUID = UUID(),
-         syncUpdatedAt: Date = .now) {
+         syncUpdatedAt: Date = .now, profileID: String = "") {
         self.id = id
         self.period = period
         self.categoryId = categoryId
@@ -210,6 +221,7 @@ final class BudgetModel: LedgerBudget {
         self.alertThresholds = alertThresholds
         self.generation = generation
         self.syncUpdatedAt = syncUpdatedAt
+        self.profileID = profileID
     }
 }
 
@@ -217,7 +229,7 @@ final class BudgetModel: LedgerBudget {
 
 @Model
 final class EmiModel: LedgerEmi {
-    @Attribute(.unique) var id: String
+    var id: String
     var name: String
     var lender: String
     var emi: Decimal
@@ -229,10 +241,12 @@ final class EmiModel: LedgerEmi {
     var accountId: String
     var generation: UUID
     var syncUpdatedAt: Date
+    var profileID: String = ""
 
     init(id: String, name: String, lender: String, emi: Decimal, balance: Decimal,
          dueDay: Int, rate: Double, original: Decimal, tenureMonths: Int,
-         accountId: String, generation: UUID = UUID(), syncUpdatedAt: Date = .now) {
+         accountId: String, generation: UUID = UUID(), syncUpdatedAt: Date = .now,
+         profileID: String = "") {
         self.id = id
         self.name = name
         self.lender = lender
@@ -245,6 +259,7 @@ final class EmiModel: LedgerEmi {
         self.accountId = accountId
         self.generation = generation
         self.syncUpdatedAt = syncUpdatedAt
+        self.profileID = profileID
     }
 }
 
@@ -252,7 +267,7 @@ final class EmiModel: LedgerEmi {
 
 @Model
 final class InvestmentModel: LedgerInvestment {
-    @Attribute(.unique) var id: String
+    var id: String
     var type: String
     var title: String
     var name: String
@@ -269,12 +284,13 @@ final class InvestmentModel: LedgerInvestment {
     var transferId: String?
     var generation: UUID
     var syncUpdatedAt: Date
+    var profileID: String = ""
 
     init(id: String, type: String, title: String, name: String, category: String,
          kind: String, units: Double, cost: Decimal, value: Decimal, amount: Decimal,
          date: Date, updated: String, note: String? = nil, accountId: String,
          transferId: String? = nil, generation: UUID = UUID(),
-         syncUpdatedAt: Date = .now) {
+         syncUpdatedAt: Date = .now, profileID: String = "") {
         self.id = id
         self.type = type
         self.title = title
@@ -292,6 +308,7 @@ final class InvestmentModel: LedgerInvestment {
         self.transferId = transferId
         self.generation = generation
         self.syncUpdatedAt = syncUpdatedAt
+        self.profileID = profileID
     }
 }
 
@@ -299,7 +316,7 @@ final class InvestmentModel: LedgerInvestment {
 
 @Model
 final class RecurringModel: LedgerRecurring {
-    @Attribute(.unique) var id: String
+    var id: String
     var title: String
     var type: String
     var categoryId: String
@@ -315,12 +332,14 @@ final class RecurringModel: LedgerRecurring {
     var note: String?
     var generation: UUID
     var syncUpdatedAt: Date
+    var profileID: String = ""
 
     init(id: String, title: String, type: String, categoryId: String, accountId: String,
          amount: Decimal, frequency: String, interval: Int, dueDay: Int,
          startDate: Date, endDate: Date? = nil, enabled: Bool = true,
          lastPostedDate: Date? = nil, note: String? = nil,
-         generation: UUID = UUID(), syncUpdatedAt: Date = .now) {
+         generation: UUID = UUID(), syncUpdatedAt: Date = .now,
+         profileID: String = "") {
         self.id = id
         self.title = title
         self.type = type
@@ -337,6 +356,7 @@ final class RecurringModel: LedgerRecurring {
         self.note = note
         self.generation = generation
         self.syncUpdatedAt = syncUpdatedAt
+        self.profileID = profileID
     }
 }
 
@@ -372,35 +392,54 @@ enum LedgerModelContainer {
 
     @MainActor
     static func makeModelContainer() throws -> ModelContainer {
-        let container = try ModelContainer(for: schema, configurations: [modelConfiguration])
-        let context = container.mainContext
-        let existing = (try? context.fetch(FetchDescriptor<CategoryModel>())) ?? []
-        if existing.isEmpty {
-            for (index, item) in defaultCategories.enumerated() {
-                context.insert(CategoryModel(
-                    id: UUID().uuidString.lowercased(),
-                    name: item.name,
-                    type: item.type,
-                    sortOrder: Int64(index)
-                ))
-            }
-            try? context.save()
-        }
-        return container
+        try ModelContainer(for: schema, configurations: [modelConfiguration])
     }
 
-    private static let defaultCategories: [(name: String, type: String)] = [
-        ("Food & Dining", "expense"),
-        ("Groceries", "expense"),
-        ("Transport", "expense"),
-        ("Bills & Utilities", "expense"),
-        ("Shopping", "expense"),
-        ("Health", "expense"),
-        ("Entertainment", "expense"),
-        ("Other Expense", "expense"),
-        ("Salary", "income"),
-        ("Interest", "income"),
-        ("Refund", "income"),
-        ("Other Income", "income"),
+    /// In-memory container for local verification scripts and tests.
+    @MainActor
+    static func makeInMemoryContainer() throws -> ModelContainer {
+        let configuration = ModelConfiguration(schema: schema, isStoredInMemoryOnly: true)
+        return try ModelContainer(for: schema, configurations: [configuration])
+    }
+
+    /// Seeds the default categories for one profile. Existing profiles without
+    /// categories (including profiles created before per-profile isolation)
+    /// receive their own copy instead of sharing global rows.
+    @MainActor
+    @discardableResult
+    static func ensureDefaultCategories(for profileID: String, in context: ModelContext) throws -> Bool {
+        guard !profileID.isEmpty else { return false }
+        let target = profileID
+        let existing = try context.fetch(FetchDescriptor<CategoryModel>(
+            predicate: #Predicate { $0.profileID == target }
+        ))
+        guard existing.isEmpty else { return false }
+        for (index, item) in defaultCategories.enumerated() {
+            context.insert(CategoryModel(
+                id: item.id,
+                name: item.name,
+                type: item.type,
+                sortOrder: Int64(index),
+                profileID: profileID
+            ))
+        }
+        return true
+    }
+
+    /// Stable IDs let encrypted snapshots merge default categories across
+    /// profiles instead of duplicating them under new random identifiers.
+    private static let defaultCategories: [(id: String, name: String, type: String)] = [
+        ("default-food-dining", "Food & Dining", "expense"),
+        ("default-groceries", "Groceries", "expense"),
+        ("default-transport", "Transport", "expense"),
+        ("default-bills-utilities", "Bills & Utilities", "expense"),
+        ("default-shopping", "Shopping", "expense"),
+        ("default-health", "Health", "expense"),
+        ("default-entertainment", "Entertainment", "expense"),
+        ("default-other-expense", "Other Expense", "expense"),
+        ("default-salary", "Salary", "income"),
+        ("default-interest", "Interest", "income"),
+        ("default-refund", "Refund", "income"),
+        ("default-other-income", "Other Income", "income"),
     ]
 }
