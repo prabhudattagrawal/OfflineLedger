@@ -1,4 +1,5 @@
 import SwiftUI
+import SwiftData
 
 // MARK: - iOS Dashboard view (main screen when signed in)
 
@@ -60,6 +61,7 @@ struct iOSDashboardView: View {
 
 struct AddAccountView: View {
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.modelContext) private var modelContext
     @State private var accountName = ""
     @State private var accountType = "Cash"
     @State private var openingBalance = ""
@@ -89,22 +91,40 @@ struct AddAccountView: View {
                 }
                 ToolbarItem(placement: .navigationBarTrailing) {
                     Button("Add") {
-                        // TODO: Implement account creation
-                        dismiss()
+                        createAccount()
                     }
                     .disabled(accountName.isEmpty)
                 }
             }
         }
     }
+    
+    private func createAccount() {
+        let account = AccountModel(
+            id: UUID().uuidString,
+            name: accountName,
+            type: accountType,
+            currency: "INR",
+            openingBalance: Decimal(string: openingBalance) ?? 0,
+            openingDate: Date(),
+            includeInNetWorth: true,
+            archived: false,
+            sortOrder: 0
+        )
+        modelContext.insert(account)
+        try? modelContext.save()
+        dismiss()
+    }
 }
 
 struct AddTransactionView: View {
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.modelContext) private var modelContext
     @State private var transactionType = "Expense"
     @State private var amount = ""
     @State private var description = ""
     @State private var date = Date()
+    @Query private var accounts: [AccountModel]
     
     var body: some View {
         NavigationStack {
@@ -130,12 +150,49 @@ struct AddTransactionView: View {
                 }
                 ToolbarItem(placement: .navigationBarTrailing) {
                     Button("Add") {
-                        // TODO: Implement transaction creation
-                        dismiss()
+                        createTransaction()
                     }
-                    .disabled(amount.isEmpty || description.isEmpty)
+                    .disabled(amount.isEmpty || description.isEmpty || accounts.isEmpty)
                 }
             }
         }
+    }
+    
+    private func createTransaction() {
+        guard let firstAccount = accounts.first else { return }
+        
+        let transaction = TransactionModel(
+            id: UUID().uuidString,
+            type: transactionType.lowercased(),
+            title: description,
+            note: "",
+            amount: Decimal(string: amount) ?? 0,
+            date: date,
+            currency: "INR",
+            accountId: firstAccount.id,
+            categoryId: nil,
+            subcategory: nil,
+            payee: nil,
+            tags: [],
+            paymentMethod: nil,
+            attachment: nil,
+            time: nil,
+            timezone: nil,
+            createdAt: ISO8601DateFormatter().string(from: Date()),
+            updatedAt: ISO8601DateFormatter().string(from: Date()),
+            source: "manual",
+            deletedAt: nil,
+            principalAmount: nil,
+            interestAmount: nil,
+            loanId: nil,
+            transferId: nil,
+            transferToAccountId: nil,
+            relatedTransactionId: nil,
+            generation: UUID(),
+            syncUpdatedAt: Date()
+        )
+        modelContext.insert(transaction)
+        try? modelContext.save()
+        dismiss()
     }
 }
