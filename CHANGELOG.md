@@ -9,6 +9,16 @@ All notable changes to OfflineLedger are documented here.
 - Optional Reference ID on income and expense entries (bank, UPI or invoice
   number). Shown in lists, searchable in Activity, and kept in snapshots. Older
   snapshots and ledgers open unchanged.
+- Reminders card on Overview (Mac and iPhone): recurring entries that are due
+  or fall due within 7 days, with a Post due now button, and budgets that have
+  reached an alert threshold (80% and 100% when none is set). The budget row
+  turns orange from 80%. These are in-app flags; no notification permission or
+  paid signing is needed.
+- Optional Subcategory on income and expense entries (free text, for example
+  Rent under Housing). Shown after the category in lists, searchable, and
+  filterable in Activity by typing part of it. Budgets still use the category only.
+- Duplicate check: saving an income or expense with the same amount and
+  Reference ID as an existing entry asks for confirmation first.
 
 ## [1.4.9] - 2026-12-18
 

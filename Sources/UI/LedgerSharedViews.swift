@@ -240,6 +240,86 @@ struct UpcomingEMIsCard: View {
     }
 }
 
+/// Recurring entries that are due or about to be, and budgets near or past their limit.
+struct RemindersCard: View {
+    @EnvironmentObject private var store: LedgerStore
+    let month: String
+    @State private var postedCount: Int?
+
+    var body: some View {
+        let reminders = store.recurringReminders()
+        let alerts = store.budgetAlerts(month: month)
+        if !reminders.isEmpty || !alerts.isEmpty || postedCount != nil { card(reminders, alerts) }
+    }
+
+    private func card(_ reminders: [RecurringReminder], _ alerts: [BudgetAlert]) -> some View {
+        GroupBox {
+            VStack(alignment: .leading, spacing: 10) {
+                HStack {
+                    Label("Reminders", systemImage: "bell.badge").font(.headline)
+                    Spacer()
+                    if reminders.contains(where: \.isDue) {
+                        Button("Post due now") {
+                            Task {
+                                let count = await store.postDueRecurring()
+                                if count > 0 { postedCount = count }
+                            }
+                        }
+                        .disabled(store.isBusy)
+                    }
+                }
+                if let count = postedCount {
+                    HStack {
+                        Image(systemName: "checkmark.circle.fill").foregroundStyle(.green)
+                        Text("\(entryCountLabel(count)) added to Activity.").font(.subheadline)
+                        Spacer()
+                        Button("Dismiss") { postedCount = nil }
+                    }
+                }
+                ForEach(reminders) { item in
+                    HStack(alignment: .firstTextBaseline) {
+                        Image(systemName: item.isDue ? "exclamationmark.circle.fill" : "clock")
+                            .foregroundStyle(item.isDue ? .orange : .secondary)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(item.title).font(.subheadline.weight(.semibold))
+                            Text(Self.dueText(item)).font(.caption).foregroundStyle(.secondary)
+                        }
+                        Spacer()
+                        Text(money(item.amount)).font(.subheadline.monospacedDigit())
+                    }
+                }
+                ForEach(alerts) { alert in
+                    HStack(alignment: .firstTextBaseline) {
+                        Image(systemName: alert.isOver ? "exclamationmark.triangle.fill" : "exclamationmark.triangle")
+                            .foregroundStyle(alert.isOver ? .red : .orange)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(alert.name).font(.subheadline.weight(.semibold))
+                            Text(alert.isOver
+                                 ? "Over budget: \(money(alert.spent)) of \(money(alert.limit))"
+                                 : "\(alert.percent)% used: \(money(alert.spent)) of \(money(alert.limit))")
+                                .font(.caption).foregroundStyle(.secondary)
+                        }
+                        Spacer()
+                    }
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+    }
+
+    private static func dueText(_ item: RecurringReminder) -> String {
+        let date = dateDisplay(item.due)
+        switch item.daysAway {
+        case ..<0:
+            let late = item.pendingCount > 1 ? "\(item.pendingCount) entries overdue since" : "Overdue since"
+            return "\(late) \(date)"
+        case 0: return "Due today"
+        case 1: return "Due tomorrow"
+        default: return "Due in \(item.daysAway) days, \(date)"
+        }
+    }
+}
+
 struct BudgetProgressRow: View {
     let item: BudgetProgress
 
@@ -254,10 +334,10 @@ struct BudgetProgressRow: View {
                 Spacer()
                 Text("\(Int(item.progress * 100))%")
                     .font(.subheadline.monospacedDigit())
-                    .foregroundStyle(item.progress >= 1 ? .red : .secondary)
+                    .foregroundStyle(item.progress >= 1 ? .red : (item.progress >= 0.8 ? .orange : .secondary))
             }
             ProgressView(value: min(1, item.progress))
-                .tint(item.progress >= 1 ? .red : Color.ledgerAccent)
+                .tint(item.progress >= 1 ? .red : (item.progress >= 0.8 ? .orange : Color.ledgerAccent))
         }
     }
 }
@@ -272,7 +352,7 @@ struct LedgerEntryRow: View {
                 .background(tint.opacity(0.1), in: RoundedRectangle(cornerRadius: 10))
             VStack(alignment: .leading, spacing: 3) {
                 Text(string(record["title"])).font(.subheadline.weight(.semibold)).lineLimit(1)
-                Text("\(string(record["category"]).isEmpty ? type : string(record["category"])) · \(dateDisplay(record["date"]))")
+                Text("\(categoryLine) · \(dateDisplay(record["date"]))")
                     .font(.caption).foregroundStyle(.secondary).lineLimit(1)
                 if !string(record["referenceId"]).isEmpty {
                     Text("Ref \(string(record["referenceId"]))")
@@ -288,6 +368,12 @@ struct LedgerEntryRow: View {
     }
 
     private var type: String { optionLabel(string(record["type"])) }
+    /// "Category" or "Category › Subcategory".
+    private var categoryLine: String {
+        let category = string(record["category"]).isEmpty ? type : string(record["category"])
+        let sub = string(record["subcategory"]).trimmingCharacters(in: .whitespaces)
+        return sub.isEmpty ? category : "\(category) › \(sub)"
+    }
     private var tint: Color {
         switch string(record["type"]) {
         case "income", "refund": .green
@@ -345,6 +431,7 @@ struct NativeRecordEditor: View {
     let selection: EditorSelection
     @State private var values: [String: String]
     @State private var validationError: String?
+    @State private var duplicateMessage: String?
 
     init(selection: EditorSelection, store: LedgerStore) {
         self.selection = selection
@@ -365,6 +452,15 @@ struct NativeRecordEditor: View {
                 Button("OK", role: .cancel) { validationError = nil }
             } message: {
                 Text(validationError ?? "")
+            }
+            .alert("Possible Duplicate", isPresented: Binding(
+                get: { duplicateMessage != nil },
+                set: { if !$0 { duplicateMessage = nil } }
+            )) {
+                Button("Save Anyway") { Task { await saveRecord(allowDuplicate: true) } }
+                Button("Cancel", role: .cancel) {}
+            } message: {
+                Text(duplicateMessage ?? "")
             }
     }
 
@@ -531,6 +627,7 @@ struct NativeRecordEditor: View {
             ]
         }
         if ["income", "expense"].contains(type) {
+            result.append(NativeField(id: "subcategory", title: "Subcategory", kind: .text))
             result.append(NativeField(id: "referenceId", title: "Reference ID", kind: .text))
         }
         result += [
@@ -640,7 +737,7 @@ struct NativeRecordEditor: View {
         )
     }
 
-    private func saveRecord() async {
+    private func saveRecord(allowDuplicate: Bool = false) async {
         guard fields.filter(\.required).allSatisfy({ !(values[$0.id] ?? "").trimmingCharacters(in: .whitespaces).isEmpty }) else {
             validationError = "Fill all required fields."
             return
@@ -711,6 +808,10 @@ struct NativeRecordEditor: View {
             record["accountId"] = values["accountId"].flatMap { $0.isEmpty ? nil : $0 } ?? NSNull()
             let type = values["type"] ?? "expense"
             let reference = (values["referenceId"] ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            if ["income", "expense"].contains(type) {
+                record["subcategory"] = String((values["subcategory"] ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+                    .prefix(LedgerStateValidator.maximumTextLength))
+            }
             record["referenceId"] = ["income", "expense"].contains(type) && !reference.isEmpty ? reference : NSNull()
             record["transferToAccountId"] = type == "transfer"
                 ? values["transferToAccountId"].flatMap { $0.isEmpty ? nil : $0 } ?? NSNull()
@@ -802,6 +903,13 @@ struct NativeRecordEditor: View {
             record["tenureMonths"] = Int(values["tenureMonths"] ?? "0") ?? 0
             record["accountId"] = values["accountId"].flatMap { $0.isEmpty ? nil : $0 } ?? NSNull()
         }
+        if selection.table == .transactions, !allowDuplicate,
+           let match = store.duplicateEntries(for: record).first {
+            duplicateMessage = "\(money(amount(match["amount"]), currency: string(match["currency"]))) with reference "
+                + "\(string(match["referenceId"])) is already saved as \"\(string(match["title"]))\" on "
+                + "\(dateDisplay(match["date"])). Save this entry anyway?"
+            return
+        }
         if selection.record == nil {
             await store.upsert(selection.table, record: record)
         } else {
@@ -839,7 +947,7 @@ struct NativeRecordEditor: View {
                 "transferToAccountId": value("transferToAccountId"),
                 "relatedTransactionId": value("relatedTransactionId"), "loanId": value("loanId"),
                 "principalAmount": value("principalAmount"), "interestAmount": value("interestAmount"),
-                "payee": value("payee"), "referenceId": value("referenceId"), "paymentMethod": value("paymentMethod"),
+                "payee": value("payee"), "referenceId": value("referenceId"), "subcategory": value("subcategory"), "paymentMethod": value("paymentMethod"),
                 "tags": tagValue, "time": value("time"), "note": value("note"),
             ]
         case .accounts:

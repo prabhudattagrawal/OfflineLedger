@@ -61,17 +61,22 @@ extension LedgerStore {
     }
 
     /// Entries for the Activity screen, newest first. "all" turns a filter off.
-    /// `payment` is "all" or a payment method; `from` and `to` are optional inclusive ISO dates.
+    /// `payment` is "all" or a payment method; `subcategory` is typed text matched anywhere in the entry's subcategory, ignoring case; `from` and `to` are optional inclusive ISO dates.
     func activity(matching query: String, type: String, month: String,
-                  payment: String = "all", from: String? = nil, to: String? = nil) -> [[String: Any]] {
+                  payment: String = "all", subcategory: String = "",
+                  from: String? = nil, to: String? = nil) -> [[String: Any]] {
         rows("transactions")
             .filter { type == "all" || string($0["type"]) == type }
             .filter { month == "all" || monthKey($0["date"]) == month }
             .filter { payment == "all" || string($0["paymentMethod"]).caseInsensitiveCompare(payment) == .orderedSame }
+            .filter { sub in
+                let wanted = subcategory.trimmingCharacters(in: .whitespacesAndNewlines)
+                return wanted.isEmpty || string(sub["subcategory"]).localizedCaseInsensitiveContains(wanted)
+            }
             .filter { from == nil || string($0["date"]) >= from! }
             .filter { to == nil || string($0["date"]) <= to! }
             .filter { record in
-                query.isEmpty || ["title", "category", "payee", "note", "referenceId", "paymentMethod"].contains {
+                query.isEmpty || ["title", "category", "subcategory", "payee", "note", "referenceId", "paymentMethod"].contains {
                     string(record[$0]).localizedCaseInsensitiveContains(query)
                 }
             }
@@ -238,6 +243,57 @@ extension LedgerStore {
     }
 }
 
+// MARK: - Budget alerts
+
+struct BudgetAlert: Identifiable {
+    let id: String
+    let name: String
+    let spent: Double
+    let limit: Double
+    /// Whole percent of the limit spent.
+    let percent: Int
+    /// The highest alert threshold the spending has reached.
+    let threshold: Int
+    var isOver: Bool { spent > limit }
+}
+
+extension LedgerStore {
+    /// Budgets for `month` whose spending has reached one of their alert
+    /// thresholds (80% and 100% when a budget sets none), worst first.
+    func budgetAlerts(month: String) -> [BudgetAlert] {
+        let budgets = Dictionary(rows("budgets").map { (string($0["id"]), $0) }, uniquingKeysWith: { first, _ in first })
+        return budgetProgress(month: month).compactMap { item in
+            guard item.limit > 0 else { return nil }
+            let percent = Int((item.spent / item.limit * 100).rounded(.down))
+            let configured = (budgets[item.id]?["alertThresholds"] as? [Int]) ?? []
+            let thresholds = configured.isEmpty ? [80, 100] : configured
+            guard let reached = thresholds.filter({ $0 > 0 && percent >= $0 }).max() else { return nil }
+            return BudgetAlert(id: item.id, name: item.name, spent: item.spent, limit: item.limit,
+                               percent: percent, threshold: reached)
+        }
+        .sorted { ($0.percent, $0.name) > ($1.percent, $1.name) }
+    }
+}
+
+// MARK: - Duplicate check
+
+extension LedgerStore {
+    /// Live entries that have the same amount and reference ID as `record`
+    /// (ignoring case and surrounding spaces). Empty when `record` has no
+    /// reference ID. The entry itself is never a match.
+    func duplicateEntries(for record: [String: Any]) -> [[String: Any]] {
+        let reference = string(record["referenceId"]).trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !reference.isEmpty, let value = LedgerStateValidator.decimalFromAny(record["amount"]) else { return [] }
+        let ownID = string(record["id"])
+        return rows("transactions").filter { other in
+            string(other["id"]) != ownID
+                && string(other["referenceId"]).trimmingCharacters(in: .whitespacesAndNewlines)
+                    .caseInsensitiveCompare(reference) == .orderedSame
+                && LedgerStateValidator.decimalFromAny(other["amount"]) == value
+        }
+    }
+}
+
 // MARK: - Recurring entries
 
 extension LedgerStore {
@@ -292,6 +348,68 @@ extension LedgerStore {
         await saveRecurringPost(newTransactions: newTransactions, recurring: recurring)
         let savedIDs = Set(rows("transactions").map { string($0["id"]) })
         return newTransactions.filter { savedIDs.contains(string($0["id"])) }.count
+    }
+}
+
+
+// MARK: - Recurring reminders
+
+struct RecurringReminder: Identifiable {
+    let id: String
+    let title: String
+    let amount: Double
+    let type: String
+    /// The earliest date not yet posted.
+    let due: String
+    /// Calendar days from today to `due`; negative when late.
+    let daysAway: Int
+    /// Occurrences dated today or earlier that are not posted yet.
+    let pendingCount: Int
+    var isDue: Bool { daysAway <= 0 }
+}
+
+extension LedgerStore {
+    /// Enabled recurring entries that are due, or fall due within `lookaheadDays`.
+    /// Due entries come first, then by date.
+    func recurringReminders(today: String = dateString(.now), lookaheadDays: Int = 7) -> [RecurringReminder] {
+        guard let todayDate = isoDate(today) else { return [] }
+        let knownIDs = Set((tables["transactions"] ?? []).map { string($0["id"]) })
+        var result: [RecurringReminder] = []
+        for item in rows("recurring") where bool(item["enabled"]) {
+            let itemID = string(item["id"])
+            let start = string(item["startDate"])
+            guard !start.isEmpty else { continue }
+            let frequency = string(item["frequency"])
+            let interval = max(1, Int(number(item["interval"]) ?? 1))
+            let dueDay = Int(number(item["dueDay"]) ?? 1)
+            let endDate = string(item["endDate"])
+            var due = string(item["lastPostedDate"]).isEmpty ? start
+                : nextDate(string(item["lastPostedDate"]), frequency: frequency, interval: interval, dueDay: dueDay)
+            var pending = 0
+            var first: String?
+            var steps = 0
+            while steps < 120 {
+                steps += 1
+                if !endDate.isEmpty, due > endDate { break }
+                let posted = knownIDs.contains("rec-\(itemID)-\(due)")
+                if due <= today {
+                    if !posted { pending += 1; first = first ?? due }
+                } else {
+                    if first == nil, !posted { first = due }
+                    break
+                }
+                let next = nextDate(due, frequency: frequency, interval: interval, dueDay: dueDay)
+                if next == due { break }
+                due = next
+            }
+            guard let firstDue = first, let dueDate = isoDate(firstDue) else { continue }
+            let days = Calendar.current.dateComponents([.day], from: todayDate, to: dueDate).day ?? 0
+            guard days <= lookaheadDays else { continue }
+            result.append(RecurringReminder(id: itemID, title: string(item["title"]), amount: amount(item["amount"]),
+                                            type: string(item["type"]), due: firstDue, daysAway: days,
+                                            pendingCount: pending))
+        }
+        return result.sorted { ($0.due, $0.title) < ($1.due, $1.title) }
     }
 }
 

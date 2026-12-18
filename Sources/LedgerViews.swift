@@ -439,6 +439,7 @@ private struct OverviewView: View {
                     }
                     .buttonStyle(.bordered)
                 }
+                RemindersCard(month: monthKey(dateString(month)))
                 LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible()), GridItem(.flexible()), GridItem(.flexible())], spacing: 18) {
                     MetricCard(title: "Income", value: money(overview.income), symbol: "arrow.down.left", tint: .green)
                     MetricCard(title: "Outflow", value: money(overview.outflow), symbol: "arrow.up.right", tint: .red)
@@ -858,6 +859,7 @@ private struct ActivityView: View {
     @State private var typeFilter = "all"
     @State private var monthFilter = "all"
     @State private var paymentFilter = "all"
+    @State private var subcategoryFilter = ""
     @State private var useRange = false
     @State private var fromDate = Calendar.current.date(byAdding: .month, value: -1, to: .now) ?? .now
     @State private var toDate = Date.now
@@ -868,7 +870,7 @@ private struct ActivityView: View {
     @State private var receiptCapture = false
 
     private var filtered: [[String: Any]] {
-        store.activity(matching: query, type: typeFilter, month: monthFilter, payment: paymentFilter,
+        store.activity(matching: query, type: typeFilter, month: monthFilter, payment: paymentFilter, subcategory: subcategoryFilter,
                        from: useRange ? dateString(fromDate) : nil, to: useRange ? dateString(toDate) : nil)
     }
 
@@ -895,7 +897,7 @@ private struct ActivityView: View {
             }
             .padding(24)
             HStack {
-                TextField("Search descriptions, payees, reference IDs, tags…", text: $query)
+                TextField("Search descriptions, subcategories, payees, reference IDs, tags…", text: $query)
                     .noAutocapitalization()
                     .textFieldStyle(.roundedBorder)
                     .frame(maxWidth: 320)
@@ -913,6 +915,10 @@ private struct ActivityView: View {
                     Text("All payments").tag("all")
                     ForEach(LedgerStore.paymentMethods, id: \.self) { Text($0).tag($0) }
                 }
+                TextField("Subcategory", text: $subcategoryFilter)
+                    .noAutocapitalization()
+                    .textFieldStyle(.roundedBorder)
+                    .frame(maxWidth: 150)
                 Spacer()
                 Text(entryCountLabel(filtered.count)).foregroundStyle(.secondary)
             }

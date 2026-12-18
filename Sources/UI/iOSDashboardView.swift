@@ -147,6 +147,7 @@ private struct iOSOverviewView: View {
         ScrollView {
             VStack(spacing: 16) {
                 monthPicker
+                RemindersCard(month: monthKey(dateString(month)))
                 netWorthCard
                 LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 16) {
                     MetricCard(title: "Income", value: money(overview.income), symbol: "arrow.down.left", tint: .green)
@@ -263,6 +264,8 @@ private struct iOSActivityView: View {
     @State private var typeFilter = "all"
     @State private var monthFilter = "all"
     @State private var paymentFilter = "all"
+    @State private var subcategoryFilter = ""
+    @State private var filterSubcategory = false
     @State private var useRange = false
     @State private var fromDate = Calendar.current.date(byAdding: .month, value: -1, to: .now) ?? .now
     @State private var toDate = Date.now
@@ -271,9 +274,15 @@ private struct iOSActivityView: View {
     @State private var scanning = false
 
     var body: some View {
-        let entries = store.activity(matching: query, type: typeFilter, month: monthFilter, payment: paymentFilter,
+        let entries = store.activity(matching: query, type: typeFilter, month: monthFilter, payment: paymentFilter, subcategory: filterSubcategory ? subcategoryFilter : "",
                                      from: useRange ? dateString(fromDate) : nil, to: useRange ? dateString(toDate) : nil)
         List {
+            if filterSubcategory {
+                Section("Subcategory") {
+                    TextField("Type a subcategory", text: $subcategoryFilter)
+                        .noAutocapitalization()
+                }
+            }
             if useRange {
                 Section("Date range") {
                     DatePicker("From", selection: $fromDate, in: LedgerDate.supportedRange, displayedComponents: .date)
@@ -295,7 +304,7 @@ private struct iOSActivityView: View {
             }
         }
         .navigationTitle("Activity")
-        .searchable(text: $query, prompt: "Search descriptions, payees, reference IDs, notes")
+        .searchable(text: $query, prompt: "Search descriptions, subcategories, payees, notes")
         .toolbar {
             ToolbarItem(placement: .topBarLeading) {
                 Menu {
@@ -311,9 +320,10 @@ private struct iOSActivityView: View {
                         Text("All payments").tag("all")
                         ForEach(LedgerStore.paymentMethods, id: \.self) { Text($0).tag($0) }
                     }
+                    Toggle("Subcategory", isOn: $filterSubcategory)
                     Toggle("Date range", isOn: $useRange)
                 } label: {
-                    Label("Filter", systemImage: typeFilter == "all" && monthFilter == "all" && paymentFilter == "all" && !useRange
+                    Label("Filter", systemImage: typeFilter == "all" && monthFilter == "all" && paymentFilter == "all" && !filterSubcategory && !useRange
                           ? "line.3.horizontal.decrease" : "line.3.horizontal.decrease.circle.fill")
                 }
                 .pickerStyle(.menu)

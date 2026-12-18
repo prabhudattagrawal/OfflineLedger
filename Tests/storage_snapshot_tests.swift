@@ -1658,11 +1658,52 @@ struct StorageSnapshotTests {
             let budget = store.budgetProgress(month: "2026-12").first
             check(budget?.spent == 200 && budget?.progress == 0.5 && budget?.name == "Food & Dining",
                   "budget progress uses the month's category spending")
+            check(store.budgetAlerts(month: "2026-12").isEmpty, "a budget under its threshold raises no alert")
+            await store.update(.budgets, id: "b1", record: ["amount": 220])
+            var alert = store.budgetAlerts(month: "2026-12").first
+            check(alert?.percent == 90 && alert?.threshold == 80 && alert?.isOver == false,
+                  "a budget past its 80% threshold raises an alert")
+            await store.update(.budgets, id: "b1", record: ["amount": 150])
+            alert = store.budgetAlerts(month: "2026-12").first
+            check(alert?.isOver == true && alert?.threshold == 80,
+                  "a budget past its limit is flagged over")
+            await store.update(.budgets, id: "b1", record: ["amount": 400])
+            check(store.budgetAlerts(month: "2026-12").isEmpty, "alerts follow the budget back under its threshold")
+
+            // Duplicate check: same amount and reference ID.
+            await store.upsert(.transactions, record: transactionRow(
+                id: "ref1", title: "Rent", amount: 100, date: "2026-12-11", accountId: "a1", categoryId: food,
+                extra: ["referenceId": "UPI-1"]))
+            func candidate(_ id: String, _ amount: Any, _ ref: Any) -> [String: Any] {
+                ["id": id, "amount": amount, "referenceId": ref]
+            }
+            check(store.duplicateEntries(for: candidate("new", NSDecimalNumber(value: 100), " upi-1 ")).count == 1,
+                  "same amount and reference ID is a duplicate, ignoring case and spaces")
+            check(store.duplicateEntries(for: candidate("new", "100.00", "UPI-1")).count == 1,
+                  "a typed amount matches")
+            check(store.duplicateEntries(for: candidate("new", 101, "UPI-1")).isEmpty
+                    && store.duplicateEntries(for: candidate("new", 100, "UPI-2")).isEmpty
+                    && store.duplicateEntries(for: candidate("new", 100, NSNull())).isEmpty
+                    && store.duplicateEntries(for: candidate("ref1", 100, "UPI-1")).isEmpty,
+                  "a different amount, other reference, no reference, or the entry itself is no duplicate")
+            await store.delete(.transactions, id: "ref1")
+            check(store.duplicateEntries(for: candidate("new", 100, "UPI-1")).isEmpty,
+                  "a deleted entry is not a duplicate")
 
             check(store.activity(matching: "dinner", type: "all", month: "all").count == 2
                     && store.activity(matching: "", type: "refund", month: "all").count == 1
                     && store.activity(matching: "", type: "all", month: "2026-11").count == 1,
                   "activity search and filters")
+            await store.upsert(.transactions, record: transactionRow(
+                id: "sub1", title: "Flat", amount: 1, date: "2026-12-12", accountId: "a1", categoryId: food,
+                extra: ["subcategory": "Rent"]))
+            check(store.activity(matching: "", type: "all", month: "all", subcategory: " ren ").map { string($0["id"]) } == ["sub1"]
+                    && store.activity(matching: "", type: "all", month: "all", subcategory: "RENT").count == 1
+                    && store.activity(matching: "rent", type: "all", month: "all").count == 1
+                    && store.activity(matching: "", type: "all", month: "all", subcategory: "Other").isEmpty
+                    && store.activity(matching: "", type: "all", month: "all", subcategory: "").count > 1,
+                  "subcategory is searched and filtered by typed text")
+            await store.delete(.transactions, id: "sub1")
             check(string(NSDecimalNumber(value: 0)) == "0" && string(NSDecimalNumber(value: 1)) == "1"
                     && string(true) == "true", "amounts of 0 and 1 are not shown as true or false")
 
@@ -1673,7 +1714,14 @@ struct StorageSnapshotTests {
                 "amount": 10, "frequency": "weekly", "interval": 1, "dueDay": 1,
                 "startDate": dateString(start), "enabled": true,
             ])
+            let late = store.recurringReminders().first { $0.id == "r1" }
+            check(late?.isDue == true && late?.pendingCount == 2 && late?.due == dateString(start),
+                  "a due recurring entry is flagged with its overdue count")
             await store.postDueRecurring()
+            let next = store.recurringReminders().first { $0.id == "r1" }
+            check(next?.isDue == false && next?.daysAway == 7 && next?.pendingCount == 0
+                    && store.recurringReminders(lookaheadDays: 3).isEmpty,
+                  "after posting, the next occurrence is an upcoming reminder within the lookahead")
             let posted = store.rows("transactions").filter { string($0["id"]).hasPrefix("rec-r1-") }
             check(store.errorMessage == nil && posted.count == 2, "due recurring entries post")
             await store.delete(.transactions, id: string(posted.first?["id"]))
