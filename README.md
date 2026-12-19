@@ -51,7 +51,7 @@ Run the standalone Swift regression suites with:
 
 ## Version
 
-Current app: **1.4.9 (build 35)**.
+Current app: **1.5.0 (build 36)**.
 
 For a detailed architecture and working-state handoff, see
 [AGENT_HANDOFF.md](AGENT_HANDOFF.md).

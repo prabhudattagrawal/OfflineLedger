@@ -344,8 +344,9 @@ private struct SignInView: View {
         VStack(spacing: 16) {
             Spacer(minLength: 0)
             VStack(spacing: 7) {
-                Text(createMode ? "Create your profile" : "Welcome to Ledger")
+                Text(createMode ? "Create your profile" : "Welcome to OfflineLedger")
                     .font(.largeTitle.weight(.bold))
+                    .multilineTextAlignment(.center)
                 Text(LedgerCloudSync.isActive
                      ? "Your finance data is kept on this Mac and in your iCloud account."
                      : "Your finance data stays on this Mac.")
@@ -353,16 +354,19 @@ private struct SignInView: View {
             }
             Form {
                 if createMode {
-                    TextField("Full name", text: $fullName)
+                    TextField("", text: $fullName, prompt: Text("Full name"))
+                        .accessibilityLabel("Full name")
                         .noAutocapitalization()
                         .onSubmit { attempt() }
                 }
-                TextField("Username", text: $username)
+                TextField("", text: $username, prompt: Text("Username"))
+                    .accessibilityLabel("Username")
                     .textContentType(.username)
                     .noAutocapitalization()
                     .autocorrectionDisabled()
                     .onSubmit { attempt() }
-                SecureField(createMode ? "Password (optional)" : "Password (if set)", text: $password)
+                SecureField("", text: $password, prompt: Text(createMode ? "Password (optional)" : "Password (if set)"))
+                    .accessibilityLabel("Password")
                     .textContentType(.password)
                     .onSubmit { attempt() }
                 Button(createMode ? "Create profile" : "Sign in") {

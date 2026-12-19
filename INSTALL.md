@@ -31,7 +31,7 @@ From the repository root:
 ./build-app.sh
 ```
 
-The script reads `VERSION` (currently 1.4.9, build 35), builds the macOS and iOS
+The script reads `VERSION` (currently 1.5.0, build 36), builds the macOS and iOS
 products, packages icons and resources, applies an ad-hoc signature, verifies
 the bundles, and installs them under:
 

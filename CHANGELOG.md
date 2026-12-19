@@ -4,6 +4,10 @@ All notable changes to OfflineLedger are documented here.
 
 ## [Unreleased]
 
+### Changed (1.5.0)
+
+- Sign-in and create-profile screens (Mac and iPhone) show Full name, Username and Password as grey placeholder text inside the fields instead of labels beside them. The heading now reads "Welcome to OfflineLedger".
+
 ### Added
 
 - Optional Reference ID on income and expense entries (bank, UPI or invoice

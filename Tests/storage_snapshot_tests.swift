@@ -751,7 +751,7 @@ struct StorageSnapshotTests {
             // Per-profile isolation (same row IDs allowed in separate profiles).
             let second = ProfileModel(
                 id: "profile-two", fullName: "Second", username: "tester2",
-                usernameKey: "tester2", createdAt: "2026-12-18", passwordHash: ""
+                usernameKey: "tester2", createdAt: "2099-01-01", passwordHash: ""
             )
             context.insert(second)
             try LedgerModelContainer.ensureDefaultCategories(for: second.id, in: context)
@@ -846,7 +846,7 @@ struct StorageSnapshotTests {
             // Merge into a fresh profile (with seeded default categories).
             let recipient = ProfileModel(
                 id: "profile-three", fullName: "Recipient", username: "tester3",
-                usernameKey: "tester3", createdAt: "2026-12-19", passwordHash: ""
+                usernameKey: "tester3", createdAt: "2099-01-02", passwordHash: ""
             )
             context.insert(recipient)
             try LedgerModelContainer.ensureDefaultCategories(for: recipient.id, in: context)

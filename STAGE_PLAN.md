@@ -2,7 +2,7 @@
 
 **Repo:** `https://github.com/prabhudattagrawal/OfflineLedger`
 **Bundle ID:** `com.malhuwan.offlineledger`
-**Current release:** 1.4.9 (build 35)
+**Current release:** 1.5.0 (build 36)
 **Last committed milestone:** 1.4.9 build 35, tag `v1.4.9`
 **Next milestone:** 1.5.0 final release preparation
 **Platform:** macOS 26.0 and iOS 26.0 native SwiftUI apps
