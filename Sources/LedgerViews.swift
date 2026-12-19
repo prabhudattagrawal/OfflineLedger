@@ -352,7 +352,7 @@ private struct SignInView: View {
                      : "Your finance data stays on this Mac.")
                     .foregroundStyle(.secondary)
             }
-            Form {
+            VStack(spacing: 14) {
                 if createMode {
                     TextField("", text: $fullName, prompt: Text("Full name"))
                         .accessibilityLabel("Full name")
@@ -377,7 +377,6 @@ private struct SignInView: View {
                 }
                 .buttonStyle(.borderedProminent)
                 .controlSize(.large)
-                .frame(maxWidth: .infinity, alignment: .center)
                 .disabled(store.isBusy || username.isEmpty || (createMode && fullName.isEmpty))
                 .keyboardShortcut(.defaultAction)
                 if let errorMessage = store.errorMessage {
@@ -391,8 +390,9 @@ private struct SignInView: View {
                     ProgressView(store.status)
                 }
             }
-            .formStyle(.grouped)
-            .frame(maxWidth: 390, maxHeight: 220)
+            .textFieldStyle(.roundedBorder)
+            .controlSize(.large)
+            .frame(maxWidth: 340)
             Button(createMode ? "I already have a profile" : "Create a profile") {
                 createMode.toggle()
                 password = ""
