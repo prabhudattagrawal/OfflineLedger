@@ -38,6 +38,52 @@ struct AuthView: View {
                     .multilineTextAlignment(.center)
             }
 
+            #if os(macOS)
+            VStack(spacing: 14) {
+                if createMode {
+                    TextField("", text: $fullName, prompt: Text("Full name"))
+                        .accessibilityLabel("Full name")
+                        .multilineTextAlignment(.center)
+                        .noAutocapitalization()
+                        .onSubmit { attempt() }
+                }
+                TextField("", text: $username, prompt: Text("Username"))
+                    .accessibilityLabel("Username")
+                    .multilineTextAlignment(.center)
+                    .textContentType(.username)
+                    .noAutocapitalization()
+                    .autocorrectionDisabled()
+                    .onSubmit { attempt() }
+                SecureField("", text: $password, prompt: Text(createMode ? "Password (optional)" : "Password (if set)"))
+                    .accessibilityLabel("Password")
+                    .multilineTextAlignment(.center)
+                    .textContentType(.password)
+                    .onSubmit { attempt() }
+
+                Button(createMode ? "Create profile" : "Sign in") {
+                    attempt()
+                }
+                .buttonStyle(.borderedProminent)
+                .controlSize(.large)
+                .disabled(isBusy || username.isEmpty || (createMode && fullName.isEmpty))
+                .keyboardShortcut(.defaultAction)
+
+                if let errorMessage = errorMessage ?? store.errorMessage {
+                    Text(errorMessage)
+                        .font(.callout)
+                        .foregroundStyle(.red)
+                        .textSelection(.enabled)
+                }
+
+                if isBusy {
+                    ProgressView("Working…")
+                }
+            
+            }
+            .textFieldStyle(.roundedBorder)
+            .controlSize(.large)
+            .frame(maxWidth: 272)
+            #else
             Form {
                 if createMode {
                     TextField("", text: $fullName, prompt: Text("Full name"))
@@ -78,9 +124,11 @@ struct AuthView: View {
                 if isBusy {
                     ProgressView("Working…")
                 }
+            
             }
             .formStyle(.grouped)
             .frame(maxWidth: 420)
+            #endif
 
             Button(createMode ? "I already have a profile" : "Create a profile") {
                 createMode.toggle()
