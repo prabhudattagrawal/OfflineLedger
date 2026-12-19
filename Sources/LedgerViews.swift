@@ -356,17 +356,20 @@ private struct SignInView: View {
                 if createMode {
                     TextField("", text: $fullName, prompt: Text("Full name"))
                         .accessibilityLabel("Full name")
+                        .multilineTextAlignment(.center)
                         .noAutocapitalization()
                         .onSubmit { attempt() }
                 }
                 TextField("", text: $username, prompt: Text("Username"))
                     .accessibilityLabel("Username")
+                    .multilineTextAlignment(.center)
                     .textContentType(.username)
                     .noAutocapitalization()
                     .autocorrectionDisabled()
                     .onSubmit { attempt() }
                 SecureField("", text: $password, prompt: Text(createMode ? "Password (optional)" : "Password (if set)"))
                     .accessibilityLabel("Password")
+                    .multilineTextAlignment(.center)
                     .textContentType(.password)
                     .onSubmit { attempt() }
                 Button(createMode ? "Create profile" : "Sign in") {
@@ -374,6 +377,7 @@ private struct SignInView: View {
                 }
                 .buttonStyle(.borderedProminent)
                 .controlSize(.large)
+                .frame(maxWidth: .infinity, alignment: .center)
                 .disabled(store.isBusy || username.isEmpty || (createMode && fullName.isEmpty))
                 .keyboardShortcut(.defaultAction)
                 if let errorMessage = store.errorMessage {
