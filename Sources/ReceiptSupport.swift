@@ -220,7 +220,6 @@ enum ReceiptOCR {
         let process = Process()
         let input = Pipe()
         let output = Pipe()
-        let errors = Pipe()
         process.executableURL = executable
         process.arguments = ["stdin", "stdout", "-l", "eng", "--psm", "3"]
         var environment = ProcessInfo.processInfo.environment
@@ -230,19 +229,20 @@ enum ReceiptOCR {
         process.environment = environment
         process.standardInput = input
         process.standardOutput = output
-        process.standardError = errors
+        // Nobody reads stderr; a full pipe would stall Tesseract until the timeout.
+        process.standardError = FileHandle.nullDevice
         let timeout = DispatchSource.makeTimerSource(queue: DispatchQueue.global(qos: .userInitiated))
         timeout.schedule(deadline: .now() + 25)
         timeout.setEventHandler {
             if process.isRunning { process.terminate() }
         }
+        // A timer that was never resumed crashes when it is released, so start it first.
+        timeout.resume()
         do {
             try process.run()
-            timeout.resume()
             input.fileHandleForWriting.write(png)
             try? input.fileHandleForWriting.close()
             let recognized = output.fileHandleForReading.readDataToEndOfFile()
-            _ = errors.fileHandleForReading.readDataToEndOfFile()
             process.waitUntilExit()
             timeout.cancel()
             guard process.terminationStatus == 0,
@@ -314,14 +314,15 @@ enum ReceiptFieldParser {
         let normalized = text.uppercased()
         let hintCurrencies = Set(hints.currencies.map { $0.uppercased() })
         let hasNonINRHint = hintCurrencies.contains { !$0.isEmpty && $0 != "INR" }
-        values.containsNonINRCurrency = normalized.contains("USD") || normalized.contains("EUR")
-            || normalized.contains("GBP") || text.contains("$") || text.contains("€") || text.contains("£")
+        // Whole words only: "EUREKA" or "OFFICERS " are not currency markers.
+        values.containsNonINRCurrency = firstCapture(pattern: #"\b(USD|EUR|GBP)\b"#, in: normalized) != nil
+            || text.contains("$") || text.contains("€") || text.contains("£")
             || hasNonINRHint
         values.assumesINR = !values.containsNonINRCurrency
+            && firstCapture(pattern: #"\b(INR)\b"#, in: normalized) == nil
             && !normalized.contains("INR")
             && !text.contains("₹")
-            && !normalized.contains("RS.")
-            && !normalized.contains("RS ")
+            && firstCapture(pattern: #"\b(RS)\b"#, in: normalized) == nil
             && !hintCurrencies.contains("INR")
 
         let labeledDate = firstCapture(
@@ -339,9 +340,9 @@ enum ReceiptFieldParser {
             values.date = hinted
         }
 
-        if let suggestedAmount = parsedFields["amount"],
-           Double(suggestedAmount.replacingOccurrences(of: ",", with: "")) != nil {
-            values.amount = suggestedAmount
+        // normalizedAmount refuses "nan", "inf", negative and zero values.
+        if let suggestedAmount = parsedFields["amount"], let clean = normalizedAmount(suggestedAmount) {
+            values.amount = clean
         } else if let tableTotal = hints.tableTotals.last {
             values.amount = tableTotal
         } else if let moneyAmount = hints.moneyAmounts.last {
@@ -418,7 +419,12 @@ enum ReceiptFieldParser {
             formatter.timeZone = TimeZone(secondsFromGMT: 0)
             formatter.dateFormat = format
             formatter.isLenient = false
-            if let date = formatter.date(from: value) { return isoDateString(date) }
+            // "01/02/26" must not be read as the year 26 by a four-digit-year format.
+            if let date = formatter.date(from: value),
+               let year = Calendar(identifier: .gregorian).dateComponents(in: formatter.timeZone, from: date).year,
+               (1990...2100).contains(year) {
+                return isoDateString(date)
+            }
         }
         return nil
     }

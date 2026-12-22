@@ -81,6 +81,14 @@ struct ReceiptEdgeTests {
         check(ReceiptFieldParser.parseReceiptDate("2026-12-17") == "2026-12-17", "parseReceiptDate accepts ISO date")
         check(ReceiptFieldParser.parseReceiptDate("31/02/2024") == nil, "parseReceiptDate rejects impossible date")
         check(ReceiptFieldParser.parseReceiptDate("12/17/2026") == "2026-12-17", "parseReceiptDate falls back to MM/dd/yyyy")
+        check(ReceiptFieldParser.parseReceiptDate("01/02/26") == "2026-02-01", "a two-digit year is not read as the year 26")
+        let eureka = ReceiptFieldParser.applySuggestions(from: "EUREKA STORES\nHOURS 9-5\nTotal 10.00", parsedFields: [:])
+        check(!eureka.containsNonINRCurrency, "words that merely contain EUR are not a currency")
+        check(eureka.assumesINR, "words ending in RS do not count as a rupee marker")
+        let bad = ReceiptFieldParser.applySuggestions(from: "Shop\nTotal 42.00", parsedFields: ["amount": "nan"])
+        check(bad.amount != "nan", "an AI amount of nan is ignored")
+        let negative = ReceiptFieldParser.applySuggestions(from: "Shop\nTotal 42.00", parsedFields: ["amount": "-5"])
+        check(negative.amount != "-5", "a negative AI amount is ignored")
 
         // OCR suggestion fixture
         let invoiceText = """
