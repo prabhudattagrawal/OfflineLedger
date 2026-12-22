@@ -508,6 +508,89 @@ private func passwordlessTest() async throws {
           "a profile without a password cannot use a drive, and nothing is written")
 }
 
+// MARK: - Medium / low review fixes
+
+@MainActor
+private func mediumLowTests() async throws {
+    // Equal timestamps: both devices pick the same row, whichever way they merge.
+    var rowA = accountRow(id: "tie", name: "Alpha"); rowA["updatedAt"] = "2026-03-01T10:00:00Z"
+    var rowB = accountRow(id: "tie", name: "Beta"); rowB["updatedAt"] = "2026-03-01T10:00:00Z"
+    func state(_ row: [String: Any]) -> [String: [[String: Any]]] {
+        var all: [String: [[String: Any]]] = [:]
+        for table in LedgerSchema.tables { all[table] = [] }
+        all["accounts"] = [row]
+        return all
+    }
+    let one = try LedgerSnapshot.merge(existing: state(rowA), incoming: state(rowB))
+    let two = try LedgerSnapshot.merge(existing: state(rowB), incoming: state(rowA))
+    check((one.tables["accounts"]?.first?["name"] as? String) == (two.tables["accounts"]?.first?["name"] as? String),
+          "equal-timestamp conflicts resolve the same way on both devices")
+
+    // A key file copied in from another profile is not used.
+    let linked = try await makeLinked(recovery: nil)
+    defer { try? FileManager.default.removeItem(at: linked.drive) }
+    let foreign = linked.drive.appendingPathComponent("OfflineLedger Data/other-profile", isDirectory: true)
+    try FileManager.default.createDirectory(at: foreign, withIntermediateDirectories: true)
+    try FileManager.default.copyItem(at: linked.dir.appendingPathComponent("keyring.json"),
+                                     to: foreign.appendingPathComponent("keyring.json"))
+    var refused = false
+    do { _ = try LedgerFolderSync.readKeyring(in: foreign) } catch { refused = true }
+    check(refused, "a key file that belongs to another profile is refused")
+
+    // Stored link records survive missing or extra fields.
+    let json = #"{"bookmarkData":"AQID","displayPath":"/Volumes/X","futureField":42}"#
+    let decoded = try? JSONDecoder().decode(DataLocationRecord.self, from: Data(json.utf8))
+    check(decoded?.displayPath == "/Volumes/X" && decoded?.seenHashes.isEmpty == true,
+          "a stored link with missing and unknown fields still loads")
+
+    // Key wrappers: new ones use more iterations, older ones still open.
+    let dataKey = LedgerCrypto.makeDataKey()
+    let fresh = try LedgerCrypto.wrapDataKey(dataKey, password: "pw-for-test", profileId: "p1")
+    check(fresh["iterations"] == "600000" && (try? LedgerCrypto.unwrapDataKey(fresh, password: "pw-for-test")) != nil,
+          "new key wrappers use 600000 iterations and open")
+    let salt = Data((0..<16).map { UInt8($0) })
+    let legacyKEK = try LedgerCrypto.deriveKEK(password: "pw-for-test", salt: salt, iterations: 310_000)
+    let sealed = try AES.GCM.seal(dataKey.rawBytes, using: legacyKEK, authenticating: Data("p1".utf8))
+    let legacy: [String: String] = [
+        "version": "1", "profileId": "p1", "iterations": "310000", "salt": salt.base64EncodedString(),
+        "nonce": sealed.nonce.data.base64EncodedString(),
+        "ciphertext": (sealed.ciphertext + sealed.tag).base64EncodedString(),
+    ]
+    check((try? LedgerCrypto.unwrapDataKey(legacy, password: "pw-for-test"))?.rawBytes == dataKey.rawBytes,
+          "key wrappers written with 310000 iterations still open")
+
+    // Changing a password applies the same rules as creating one.
+    do {
+        try await linked.auth.changePassword(current: "password123", new: "weak", enforcePolicy: true)
+        check(false, "a weak new password is refused")
+    } catch { check(true, "a weak new password is refused when changing the password") }
+    do {
+        try await linked.auth.changePassword(current: "password123", new: "Good#Pass_12\u{21}9", enforcePolicy: true)
+        check(true, "a password that meets the rules is accepted when changing")
+    } catch { check(false, "a valid new password is accepted: \(error)") }
+    await linked.manager.passwordChanged(to: "Good#Pass_12\u{21}9")
+
+    // Two overlapping sync requests both finish, and the drive holds the latest data.
+    await linked.store.upsert(.accounts, record: accountRow(id: "late", name: "Late Account"))
+    async let first: Void = linked.manager.runSync(scan: false)
+    async let second: Void = linked.manager.runSync(scan: false)
+    _ = await (first, second)
+    check(linked.manager.state == .connected && !linked.manager.hasUnsavedChanges,
+          "overlapping sync requests both wait for the save and finish")
+
+    // Another device with the same device ID is detected and given a new one.
+    let before = linked.manager.locations.deviceID
+    let manifestURL = linked.dir.appendingPathComponent(LedgerFolderSync.manifestName(deviceID: before))
+    var text = try String(contentsOf: manifestURL, encoding: .utf8)
+    if let range = text.range(of: #""sha256" : "[0-9a-f]+""#, options: .regularExpression) {
+        text.replaceSubrange(range, with: #""sha256" : "deadbeef""#)
+    }
+    try text.write(to: manifestURL, atomically: true, encoding: .utf8)
+    await linked.manager.runSync(scan: true)
+    check(linked.manager.locations.deviceID != before,
+          "a duplicate device ID is replaced so devices stop overwriting each other")
+}
+
 @main
 struct DataLocationTests {
     @MainActor
@@ -522,6 +605,7 @@ struct DataLocationTests {
             try await restoreTest()
             try await reviewFixTests()
             try await passwordlessTest()
+            try await mediumLowTests()
         } catch {
             failures += 1
             print("FAIL: data location tests threw \(error)")

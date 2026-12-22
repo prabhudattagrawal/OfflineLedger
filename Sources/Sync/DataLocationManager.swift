@@ -34,14 +34,18 @@ final class DataLocationManager: ObservableObject {
     /// Set after a profile is created; the root view turns it into the sheet once it is on screen.
     @Published var offerSetup = false
 
+    /// The manager of the running app, so quitting can save first.
+    static weak var current: DataLocationManager?
+
     let locations: DataLocationStore
     private weak var store: LedgerStore?
     private var sessionPassword: String?
     private var folderKey: SymmetricKey?
     private var cancellables: Set<AnyCancellable> = []
     private var debounce: Task<Void, Never>?
-    private var syncing = false
+    private var syncTask: Task<Void, Never>?
     private var rerunRequested = false
+    private var rerunScan = false
     private var dirty = false
     private let debounceDelay: Duration
 
@@ -56,10 +60,13 @@ final class DataLocationManager: ObservableObject {
     }
 
     var isConfigured: Bool { record != nil }
+    /// Edits that have not reached the drive yet.
+    var hasUnsavedChanges: Bool { isConfigured && profileID != nil && dirty }
     var hasPassword: Bool { !(sessionPassword ?? "").isEmpty }
 
     func attach(store: LedgerStore) {
         self.store = store
+        Self.current = self
         store.dataLocation = self
         store.auth?.passwordChangeGuard = { [weak self] new in
             MainActor.assumeIsolated { self?.passwordChangeRefusal(newPassword: new) }
@@ -69,7 +76,8 @@ final class DataLocationManager: ObservableObject {
             MainActor.assumeIsolated { self?.scheduleFlush() }
         }.store(in: &cancellables)
         // Secrets live only as long as the session.
-        store.auth?.$currentProfileID.sink { [weak self] _ in
+        store.auth?.$currentProfileID.sink { [weak self] newID in
+            // This fires before the new value is stored, so use the value it carries.
             MainActor.assumeIsolated {
                 guard let self else { return }
                 self.sessionPassword = nil
@@ -79,7 +87,10 @@ final class DataLocationManager: ObservableObject {
                 self.state = .notConfigured
                 self.message = nil
                 self.offerSetup = false
-                self.loadRecord()
+                if let newID, !newID.isEmpty {
+                    self.record = self.locations.record(for: newID)
+                    self.refreshStatus()
+                }
             }
         }.store(in: &cancellables)
         #if os(macOS)
@@ -166,12 +177,16 @@ final class DataLocationManager: ObservableObject {
         #if os(iOS)
         // Ask iOS for a little time so the last write can finish.
         var task = UIBackgroundTaskIdentifier.invalid
-        task = UIApplication.shared.beginBackgroundTask(withName: "OfflineLedger drive write") {
+        var ended = false
+        let finish = {
+            guard !ended else { return }
+            ended = true
             UIApplication.shared.endBackgroundTask(task)
         }
+        task = UIApplication.shared.beginBackgroundTask(withName: "OfflineLedger drive write") { finish() }
         Task {
             await runSync(scan: false)
-            UIApplication.shared.endBackgroundTask(task)
+            finish()
         }
         #else
         Task { await runSync(scan: false) }
@@ -558,22 +573,29 @@ final class DataLocationManager: ObservableObject {
     }
 
     /// `scan` merges newer snapshots from other devices before writing this one.
+    /// Returns only when the data written reflects every request made before the call.
     func runSync(scan: Bool) async {
-        if syncing {
+        if let running = syncTask {
             rerunRequested = true
+            if scan { rerunScan = true }
+            await running.value
             return
         }
-        syncing = true
-        isWorking = true
-        defer {
-            syncing = false
-            isWorking = false
+        let task = Task { @MainActor [weak self] in
+            guard let self else { return }
+            self.isWorking = true
+            await self.syncOnce(scan: scan)
+            while self.rerunRequested {
+                self.rerunRequested = false
+                let again = self.rerunScan
+                self.rerunScan = false
+                await self.syncOnce(scan: again)
+            }
+            self.isWorking = false
+            self.syncTask = nil
         }
-        await syncOnce(scan: scan)
-        if rerunRequested {
-            rerunRequested = false
-            await syncOnce(scan: false)
-        }
+        syncTask = task
+        await task.value
     }
 
     private func syncOnce(scan: Bool) async {
@@ -609,6 +631,7 @@ final class DataLocationManager: ObservableObject {
         current.displayPath = root.path
 
         let dir = LedgerFolderSync.dataDirectory(root: root, profileID: id)
+        var skippedNote: String?
         do {
             try LedgerFolderSync.ensureDirectory(dir)
             LedgerFolderSync.cleanPartialFiles(in: dir)
@@ -620,7 +643,9 @@ final class DataLocationManager: ObservableObject {
                         state = .needsKey
                         return
                     }
-                    guard let key = try? keyring.unwrap(password: password) else {
+                    // PBKDF2 takes a moment; keep it off the main thread.
+                    let unwrapped = await Task.detached { try? keyring.unwrap(password: password) }.value
+                    guard let key = unwrapped else {
                         current.lastError = "Password changed elsewhere. Enter the other password or the recovery key to re-link."
                         save(current)
                         state = .needsKey
@@ -635,18 +660,30 @@ final class DataLocationManager: ObservableObject {
             }
             if current.keyringStale == true, let key = folderKey, let password = sessionPassword, !password.isEmpty,
                let keyring = try LedgerFolderSync.readKeyring(in: dir) {
-                try LedgerFolderSync.writeKeyring(try keyring.rewrapping(folderKey: key, password: password), in: dir)
+                try await Task.detached {
+                    try LedgerFolderSync.writeKeyring(try keyring.rewrapping(folderKey: key, password: password), in: dir)
+                }.value
                 current.keyringStale = nil
             }
             guard let key = folderKey else { return }
             let passphrase = FolderKeyring.snapshotPassphrase(for: key)
+            // Two devices with one ID (a copied app folder) would overwrite each other's files.
+            if let last = current.lastWrittenHash,
+               let onDisk = LedgerFolderSync.readManifest(deviceID: locations.deviceID, in: dir),
+               onDisk.sha256 != last {
+                locations.regenerateDeviceID()
+                current.lastWrittenHash = nil
+            }
             let deviceID = locations.deviceID
 
             if scan {
                 var merged = 0
-                for (manifest, data) in LedgerFolderSync.newSnapshots(
-                    in: dir, excludingDevice: deviceID, seen: current.seenHashes
-                ) {
+                var skipped = 0
+                let seenNow = current.seenHashes
+                let incoming = await Task.detached {
+                    LedgerFolderSync.newSnapshots(in: dir, excludingDevice: deviceID, seen: seenNow)
+                }.value
+                for (manifest, data) in incoming {
                     do {
                         let counts = try await LedgerDataService.importSnapshotAsync(
                             into: context, profileID: id, data: data, passphrase: passphrase
@@ -655,28 +692,36 @@ final class DataLocationManager: ObservableObject {
                         current.seenHashes[manifest.deviceID] = manifest.sha256
                     } catch {
                         // A damaged or foreign file is skipped; the rest still merge.
+                        skipped += 1
                         continue
                     }
                 }
                 if merged > 0 {
                     await store.reloadAfterCloudImport()
                 }
+                skippedNote = skipped > 0
+                    ? "Skipped \(skipped) unreadable snapshot(s) from the drive. Your data was still saved."
+                    : nil
             }
 
             let data = try await LedgerDataService.exportSnapshotAsync(
                 from: context, profileID: id, passphrase: passphrase
             )
-            let manifest = try LedgerFolderSync.writeSnapshot(data, deviceID: deviceID, in: dir)
-            if let backup = profileBackup(id: id, context: context) {
-                try LedgerFolderSync.writeProfile(backup, key: key, in: dir)
-            }
-            // Read it back before calling it saved.
-            let written = try Data(contentsOf: dir.appendingPathComponent(manifest.file))
-            guard LedgerFolderSync.sha256Hex(written) == manifest.sha256 else {
-                throw CocoaError(.fileReadCorruptFile)
-            }
+            let backup = profileBackup(id: id, context: context)
+            // Disk work (and drive latency) stays off the main thread.
+            let manifest = try await Task.detached { () throws -> LedgerFolderSync.Manifest in
+                let manifest = try LedgerFolderSync.writeSnapshot(data, deviceID: deviceID, in: dir)
+                if let backup { try LedgerFolderSync.writeProfile(backup, key: key, in: dir) }
+                // Read it back before calling it saved.
+                let written = try Data(contentsOf: dir.appendingPathComponent(manifest.file))
+                guard LedgerFolderSync.sha256Hex(written) == manifest.sha256 else {
+                    throw CocoaError(.fileReadCorruptFile)
+                }
+                return manifest
+            }.value
+            current.lastWrittenHash = manifest.sha256
             current.lastScan = .now
-            current.lastError = nil
+            current.lastError = scan ? skippedNote : (current.lastError?.hasPrefix("Skipped") == true ? current.lastError : nil)
             save(current)
             state = .connected
             dirty = false
@@ -728,3 +773,25 @@ final class DataLocationManager: ObservableObject {
         }
     }
 }
+
+#if os(macOS)
+/// Saves to the drive before the app quits, instead of dropping the last edits.
+final class DataLocationQuitDelegate: NSObject, NSApplicationDelegate {
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        guard let manager = DataLocationManager.current, manager.hasUnsavedChanges else { return .terminateNow }
+        var replied = false
+        let reply = {
+            guard !replied else { return }
+            replied = true
+            NSApp.reply(toApplicationShouldTerminate: true)
+        }
+        Task { @MainActor in
+            await manager.runSync(scan: false)
+            reply()
+        }
+        // Never hold the quit hostage to a slow drive.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 8) { reply() }
+        return .terminateLater
+    }
+}
+#endif

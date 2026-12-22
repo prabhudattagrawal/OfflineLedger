@@ -329,13 +329,16 @@ final class AuthManager: ObservableObject {
 
     /// Verifies the current password (when one is set) and updates the stored
     /// hash. An empty new password makes the profile passwordless.
-    func changePassword(current: String, new: String) async throws {
+    func changePassword(current: String, new: String, enforcePolicy: Bool = false) async throws {
         try checkSession()
         guard let context = modelContext,
               let profileID = currentProfileID else {
             throw AuthError.sessionExpired
         }
         if let refusal = passwordChangeGuard?(new) { throw AuthError.unknown(refusal) }
+        if enforcePolicy, !new.isEmpty, let first = PasswordPolicy.problems(new).first {
+            throw AuthError.unknown("New password: \(first). \(PasswordPolicy.hint)")
+        }
         if !new.isEmpty {
             try validatePassword(new)
         }

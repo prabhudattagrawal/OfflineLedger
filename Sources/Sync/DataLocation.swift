@@ -19,6 +19,34 @@ struct DataLocationRecord: Codable, Equatable {
     var hasRecoveryKey = false
     /// The drive's key file still uses an older password; retried when the drive is reachable.
     var keyringStale: Bool?
+    /// sha256 of the newest snapshot this device wrote; a different one under our name means another device shares our ID.
+    var lastWrittenHash: String?
+
+    init(bookmarkData: Data, displayPath: String, volumeUUID: String? = nil, volumeName: String? = nil,
+         lastScan: Date? = nil, lastError: String? = nil, seenHashes: [String: String] = [:],
+         hasRecoveryKey: Bool = false, keyringStale: Bool? = nil, lastWrittenHash: String? = nil) {
+        self.bookmarkData = bookmarkData; self.displayPath = displayPath
+        self.volumeUUID = volumeUUID; self.volumeName = volumeName
+        self.lastScan = lastScan; self.lastError = lastError; self.seenHashes = seenHashes
+        self.hasRecoveryKey = hasRecoveryKey; self.keyringStale = keyringStale
+        self.lastWrittenHash = lastWrittenHash
+    }
+
+    /// Tolerant decoding: a field added or missing in another version must not
+    /// make the stored link disappear.
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        bookmarkData = try c.decode(Data.self, forKey: .bookmarkData)
+        displayPath = (try? c.decode(String.self, forKey: .displayPath)) ?? ""
+        volumeUUID = try? c.decodeIfPresent(String.self, forKey: .volumeUUID)
+        volumeName = try? c.decodeIfPresent(String.self, forKey: .volumeName)
+        lastScan = try? c.decodeIfPresent(Date.self, forKey: .lastScan)
+        lastError = try? c.decodeIfPresent(String.self, forKey: .lastError)
+        seenHashes = (try? c.decodeIfPresent([String: String].self, forKey: .seenHashes)) ?? [:]
+        hasRecoveryKey = (try? c.decodeIfPresent(Bool.self, forKey: .hasRecoveryKey)) ?? false
+        keyringStale = try? c.decodeIfPresent(Bool.self, forKey: .keyringStale)
+        lastWrittenHash = try? c.decodeIfPresent(String.self, forKey: .lastWrittenHash)
+    }
 }
 
 final class DataLocationStore {
@@ -42,6 +70,14 @@ final class DataLocationStore {
 
     func remove(for profileID: String) {
         defaults.removeObject(forKey: prefix + profileID)
+    }
+
+    /// A copied app data folder or restored backup can give two devices one ID; this gives this one a fresh ID.
+    @discardableResult
+    func regenerateDeviceID() -> String {
+        let created = UUID().uuidString
+        defaults.set(created, forKey: "ledger.deviceID")
+        return created
     }
 
     /// Random per install. Names this device's files so devices never overwrite each other.
@@ -163,6 +199,7 @@ struct FolderKeyring: Codable, Equatable {
     }
 
     func unwrap(password secret: String) throws -> SymmetricKey {
+        guard password["profileId"] == profileID else { throw FolderKeyringError.invalidFile }
         do {
             return try LedgerCrypto.unwrapDataKey(password, password: secret)
         } catch {
@@ -172,6 +209,7 @@ struct FolderKeyring: Codable, Equatable {
 
     func unwrap(recoveryKey: String) throws -> SymmetricKey {
         guard let recovery else { throw FolderKeyringError.noRecoveryKey }
+        guard recovery["profileId"] == profileID else { throw FolderKeyringError.invalidFile }
         do {
             return try LedgerCrypto.unwrapDataKey(recovery, password: Self.normalizeRecoveryKey(recoveryKey))
         } catch {
@@ -286,12 +324,17 @@ enum LedgerFolderSync {
 
     /// Reads `keyring.json`, or its backup if the main file is missing or damaged.
     static func readKeyring(in directory: URL) throws -> FolderKeyring? {
+        // A keyring copied in from another profile's folder must not be used.
+        func belongs(_ keyring: FolderKeyring?) -> FolderKeyring? {
+            guard let keyring, keyring.profileID == directory.lastPathComponent else { return nil }
+            return keyring
+        }
         let main = directory.appendingPathComponent(keyringFileName)
         let backup = directory.appendingPathComponent(keyringBackupName)
         let mainExists = FileManager.default.fileExists(atPath: main.path)
         let backupExists = FileManager.default.fileExists(atPath: backup.path)
-        if mainExists, let keyring = decodeKeyring(at: main) { return keyring }
-        if backupExists, let keyring = decodeKeyring(at: backup) { return keyring }
+        if mainExists, let keyring = belongs(decodeKeyring(at: main)) { return keyring }
+        if backupExists, let keyring = belongs(decodeKeyring(at: backup)) { return keyring }
         if mainExists || backupExists { throw FolderKeyringError.invalidFile }
         return nil
     }
@@ -336,6 +379,13 @@ enum LedgerFolderSync {
                         to: directory.appendingPathComponent(manifestName(deviceID: deviceID)))
         prune(deviceID: deviceID, in: directory, keeping: manifest.file)
         return manifest
+    }
+
+    static func readManifest(deviceID: String, in directory: URL) -> Manifest? {
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .iso8601
+        guard let raw = try? Data(contentsOf: directory.appendingPathComponent(manifestName(deviceID: deviceID))) else { return nil }
+        return try? decoder.decode(Manifest.self, from: raw)
     }
 
     /// Snapshots from OTHER devices that are intact and not merged yet.

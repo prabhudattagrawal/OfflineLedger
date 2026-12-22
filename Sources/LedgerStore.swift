@@ -189,7 +189,7 @@ final class LedgerStore: ObservableObject {
     func changePassword(current: String, new: String) async {
         await perform("Updating password…") {
             guard let auth else { throw LedgerError.message("Sign in to Ledger again.") }
-            try await auth.changePassword(current: current, new: new)
+            try await auth.changePassword(current: current, new: new, enforcePolicy: true)
             if let id = auth.currentProfileID {
                 try refreshState(profileID: id)
             }

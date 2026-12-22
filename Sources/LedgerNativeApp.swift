@@ -8,6 +8,7 @@ struct LedgerNativeApp: App {
     @StateObject private var auth: AuthManager
     @StateObject private var dataLocation: DataLocationManager
     @State private var container: ModelContainer?
+    @NSApplicationDelegateAdaptor(DataLocationQuitDelegate.self) private var quitDelegate
     @Environment(\.scenePhase) private var scenePhase
     @AppStorage("ledger.appearance") private var appearance = "system"
 

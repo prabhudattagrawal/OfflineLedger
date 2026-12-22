@@ -56,7 +56,9 @@ enum LedgerCrypto {
 
     // MARK: - Key wrapping (profile password -> KEK -> wraps data key)
 
-    static let wrapIterations = 310_000
+    static let wrapIterations = 600_000
+    /// Wrappers written earlier used fewer iterations; accept any sane value up to the cap.
+    static let minAcceptedIterations = 100_000
 
     /// Derive a key encryption key from a profile password using PBKDF2-SHA256 (CommonCrypto).
     static func deriveKEK(password: String, salt: Data, iterations: Int = wrapIterations) throws -> SymmetricKey {
@@ -117,7 +119,7 @@ enum LedgerCrypto {
               let profileId = wrapper["profileId"],
               let iterationsStr = wrapper["iterations"],
               let iterations = Int(iterationsStr),
-              iterations == wrapIterations,
+              iterations >= minAcceptedIterations, iterations <= 1_000_000,
               let saltB64 = wrapper["salt"],
               let salt = Data(base64Encoded: saltB64),
               salt.count == 16,

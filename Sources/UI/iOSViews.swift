@@ -316,6 +316,9 @@ struct ChangePasswordView: View {
                         .textContentType(.newPassword)
                     SecureField("Confirm new password", text: $confirmPassword)
                         .textContentType(.newPassword)
+                    Text(PasswordPolicy.hint)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
                     Text("Leave the new password blank to make this profile passwordless.")
                         .font(.caption)
                         .foregroundStyle(.secondary)
@@ -360,7 +363,7 @@ struct ChangePasswordView: View {
         Task {
             defer { isBusy = false }
             do {
-                try await auth.changePassword(current: current, new: updated)
+                try await auth.changePassword(current: current, new: updated, enforcePolicy: true)
                 await store.dataLocation?.passwordChanged(to: updated)
                 dismiss()
             } catch {

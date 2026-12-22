@@ -1236,6 +1236,9 @@ private struct SettingsView: View {
                             .textFieldStyle(.roundedBorder)
                         SecureField("New password (blank removes it)", text: $newPassword)
                             .textFieldStyle(.roundedBorder)
+                        Text(PasswordPolicy.hint)
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
                         Button("Update password") {
                             Task {
                                 await store.changePassword(current: currentPassword, new: newPassword)
@@ -1342,6 +1345,9 @@ private struct DataLocationSection: View {
                         Button("Sync now") { Task { await dataLocation.syncNow() } }
                             .buttonStyle(.bordered)
                             .disabled(dataLocation.isWorking)
+                        Button("Save and detach") { Task { await dataLocation.saveAndDetach() } }
+                            .buttonStyle(.bordered)
+                            .disabled(dataLocation.isWorking)
                         Button("Use this device only") { dataLocation.useDefault() }
                             .buttonStyle(.bordered)
                         if let path = dataLocation.record?.displayPath {
@@ -1402,6 +1408,7 @@ private struct RecoveryKeyConfirmView: View {
     let onSkip: (() -> Void)?
     @State private var typed = ""
     @State private var copied = false
+    @State private var saveNote: String?
 
     private var expected: String { String(FolderKeyring.normalizeRecoveryKey(key).suffix(4)) }
     private var confirmed: Bool { typed.uppercased().filter { !$0.isWhitespace } == expected }
@@ -1426,6 +1433,9 @@ private struct RecoveryKeyConfirmView: View {
                 Button("Save as file…") { saveFile() }
                 Button("Print…") { printKey() }
             }
+            if let saveNote {
+                Text(saveNote).font(.caption).foregroundStyle(.secondary)
+            }
             TextField("Type the last 4 characters to confirm you saved it", text: $typed)
                 .textFieldStyle(.roundedBorder)
             HStack {
@@ -1449,8 +1459,20 @@ private struct RecoveryKeyConfirmView: View {
     private func saveFile() {
         let panel = NSSavePanel()
         panel.nameFieldStringValue = "OfflineLedger recovery key.txt"
+        panel.message = "Do not save this on the external storage it protects. Keep it somewhere else."
+        panel.directoryURL = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first
         guard panel.runModal() == .OK, let url = panel.url else { return }
-        try? "OfflineLedger recovery key\n\n\(key)\n".write(to: url, atomically: true, encoding: .utf8)
+        if url.path.hasPrefix("/Volumes/") {
+            saveNote = "Saved to an external volume. Keep another copy somewhere else too: a lost drive would take this file with it."
+        } else {
+            saveNote = nil
+        }
+        do {
+            try "OfflineLedger recovery key\n\n\(key)\n".write(to: url, atomically: true, encoding: .utf8)
+            if saveNote == nil { saveNote = "Saved to \(url.lastPathComponent)." }
+        } catch {
+            saveNote = "Could not save the file: \(error.localizedDescription). Copy the key instead."
+        }
     }
 
     private func printKey() {

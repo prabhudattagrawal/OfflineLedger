@@ -406,13 +406,27 @@ enum LedgerSnapshot {
         let existingTime = rowTimestamp(existing)
         let incomingTime = rowTimestamp(incoming)
         if let existingTime, let incomingTime {
-            return incomingTime > existingTime
+            if incomingTime != existingTime { return incomingTime > existingTime }
+            // Equal timestamps: pick the same winner on every device, so two
+            // devices that merge each other's copies converge.
+            let incomingDeleted = LedgerStateValidator.isTombstone(incoming)
+            let existingDeleted = LedgerStateValidator.isTombstone(existing)
+            if incomingDeleted != existingDeleted { return incomingDeleted }
+            return canonicalString(incoming) > canonicalString(existing)
         }
         if existingTime != nil { return false }
         if incomingTime != nil { return true }
         // Rows without a timestamp keep the local value on conflict. This
         // avoids reverting local edits based on arbitrary JSON ordering.
         return false
+    }
+
+    private static func canonicalString(_ row: [String: Any]) -> String {
+        guard JSONSerialization.isValidJSONObject(row),
+              let data = try? JSONSerialization.data(withJSONObject: row, options: [.sortedKeys]) else {
+            return String(describing: row)
+        }
+        return String(decoding: data, as: UTF8.self)
     }
 
     private static func rowTimestamp(_ row: [String: Any]) -> Date? {
