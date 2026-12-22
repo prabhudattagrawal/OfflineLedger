@@ -304,6 +304,7 @@ extension LedgerStore {
         // Include tombstones: a deleted recurring entry must not be posted again.
         var knownIDs = Set((tables["transactions"] ?? []).map { string($0["id"]) })
         var newTransactions: [[String: Any]] = []
+        var skippedForMissingLinks = false
         var recurring = rows("recurring")
         for index in recurring.indices where bool(recurring[index]["enabled"]) {
             let item = recurring[index]
@@ -320,9 +321,14 @@ extension LedgerStore {
             while due <= today && count < 120 {
                 if let endDate = item["endDate"] as? String, !endDate.isEmpty, due > endDate { break }
                 let generatedID = "rec-\(itemID)-\(due)"
-                if !knownIDs.contains(generatedID),
-                   let account = rows("accounts").first(where: { string($0["id"]) == string(item["accountId"]) }),
-                   let category = rows("categories").first(where: { string($0["id"]) == string(item["categoryId"]) }) {
+                if !knownIDs.contains(generatedID) {
+                    // Without its account and category the entry cannot be posted. Leave it
+                    // unposted (not marked as done) so it is not lost silently.
+                    guard let account = rows("accounts").first(where: { string($0["id"]) == string(item["accountId"]) }),
+                          let category = rows("categories").first(where: { string($0["id"]) == string(item["categoryId"]) }) else {
+                        skippedForMissingLinks = true
+                        break
+                    }
                     knownIDs.insert(generatedID)
                     newTransactions.append([
                         "id": generatedID, "type": item["type"] ?? "expense", "title": item["title"] ?? "",
@@ -342,10 +348,15 @@ extension LedgerStore {
             }
         }
         guard !newTransactions.isEmpty else {
-            errorMessage = "No recurring entries are due."
+            errorMessage = skippedForMissingLinks
+                ? "A recurring entry could not be posted because its account or category is missing. Edit it and try again."
+                : "No recurring entries are due."
             return 0
         }
         await saveRecurringPost(newTransactions: newTransactions, recurring: recurring)
+        if skippedForMissingLinks {
+            errorMessage = "Some recurring entries were not posted because their account or category is missing."
+        }
         let savedIDs = Set(rows("transactions").map { string($0["id"]) })
         return newTransactions.filter { savedIDs.contains(string($0["id"])) }.count
     }

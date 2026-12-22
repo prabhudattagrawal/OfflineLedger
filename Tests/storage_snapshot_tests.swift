@@ -461,6 +461,18 @@ private func softDeleteTest() async throws {
                                             "dueDay": 1, "startDate": "2026-12-01", "enabled": true])
     let posted = await store.postDueRecurring()
     check(posted == 1 && allDeleted(store), "posting recurring entries keeps deleted ones deleted")
+
+    // A recurring entry whose category is gone is left unposted, not marked as done.
+    await store.upsert(.recurring, record: ["id": "q3", "title": "Ghost", "type": "expense", "categoryId": "ghost-category",
+                                            "accountId": "a3", "amount": 5, "frequency": "yearly", "interval": 1,
+                                            "dueDay": 1, "startDate": "2026-12-02", "enabled": true])
+    if store.rows("recurring").contains(where: { string($0["id"]) == "q3" }) {
+        _ = await store.postDueRecurring()
+        let ghost = store.rows("recurring").first { string($0["id"]) == "q3" }
+        check(string(ghost?["lastPostedDate"]).isEmpty
+                && !store.rows("transactions").contains { string($0["title"]) == "Ghost" },
+              "a recurring entry with a missing category is not marked as posted")
+    }
     await store.delete(.accounts, id: "a3")
     check(store.errorMessage?.contains("linked") == true, "an account used by a recurring item cannot be deleted")
 }
