@@ -8,7 +8,7 @@ This document is a dense working handoff for another coding agent. It describes 
 
 - Product: OfflineLedger, a private local-first personal finance app.
 - Repository: `https://github.com/prabhudattagrawal/OfflineLedger`
-- License: MIT, copyright Prabhudatt Agrawal.
+- License: PolyForm Noncommercial 1.0.0 on the `noncommercial-storage` branch (main is MIT), copyright Prabhudatt Agrawal.
 - Bundle identifier: `com.malhuwan.offlineledger` on macOS and iOS.
 - Public repository restriction: never add the forbidden company phrase or an all-rights-reserved notice. The bundle identifier is the only allowed place where that company word appears.
 - Current version file: `1.4.9`, build `35`.

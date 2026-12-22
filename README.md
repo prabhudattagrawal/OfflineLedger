@@ -62,7 +62,7 @@ For the repository's GitHub social preview, use
 
 ## License
 
-OfflineLedger is made available under the [MIT License](LICENSE).
+OfflineLedger is source-available under the [PolyForm Noncommercial License 1.0.0](LICENSE). You may use, copy, modify and share it for noncommercial purposes (personal use, study, research, charities and similar). Commercial use is not permitted. Earlier versions of this project that were published under the MIT License stay under that license for people who already received them.
 
 ## Credits
 

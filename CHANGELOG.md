@@ -4,6 +4,10 @@ All notable changes to OfflineLedger are documented here.
 
 ## [Unreleased]
 
+### Changed (license, noncommercial-storage branch)
+
+- This branch is licensed under the PolyForm Noncommercial License 1.0.0. `main` and earlier releases remain MIT.
+
 ### Changed (1.5.0)
 
 - Sign-in and create-profile screens (Mac and iPhone) show Full name, Username and Password as grey placeholder text inside the fields instead of labels beside them. The heading now reads "Welcome to OfflineLedger".
