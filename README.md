@@ -43,18 +43,10 @@ when a snapshot came from a different profile.
 See [INSTALL.md](INSTALL.md) for prerequisites, build/install steps, and
 troubleshooting. The app bundle is built locally and is not committed here.
 
-Run the standalone Swift regression suites with:
-
-```sh
-./Tests/run-tests.sh
-```
 
 ## Version
 
 Current app: **1.5.0 (build 36)**.
-
-For a detailed architecture and working-state handoff, see
-[AGENT_HANDOFF.md](AGENT_HANDOFF.md).
 
 The app icon is in [`assets/ledger-app-icon.png`](assets/ledger-app-icon.png).
 For the repository's GitHub social preview, use
