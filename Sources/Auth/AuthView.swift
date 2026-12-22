@@ -14,6 +14,7 @@ struct AuthView: View {
     @State private var password = ""
     @State private var errorMessage: String?
     @State private var isBusy = false
+    @State private var showOpenDrive = false
 
     private var deviceName: String {
         #if os(macOS)
@@ -54,7 +55,7 @@ struct AuthView: View {
                     .noAutocapitalization()
                     .autocorrectionDisabled()
                     .onSubmit { attempt() }
-                SecureField("", text: $password, prompt: Text(createMode ? "Password (optional)" : "Password (if set)"))
+                SecureField("", text: $password, prompt: Text(createMode ? "Password" : "Password (if set)"))
                     .accessibilityLabel("Password")
                     .multilineTextAlignment(.center)
                     .textContentType(.password)
@@ -65,8 +66,10 @@ struct AuthView: View {
                 }
                 .buttonStyle(.borderedProminent)
                 .controlSize(.large)
-                .disabled(isBusy || username.isEmpty || (createMode && fullName.isEmpty))
+                .disabled(isBusy || username.isEmpty || (createMode && (fullName.isEmpty || !PasswordPolicy.problems(password).isEmpty)))
                 .keyboardShortcut(.defaultAction)
+
+                if createMode { passwordRules }
 
                 if let errorMessage = errorMessage ?? store.errorMessage {
                     Text(errorMessage)
@@ -99,7 +102,7 @@ struct AuthView: View {
                     .noAutocapitalization()
                     .autocorrectionDisabled()
                     .onSubmit { attempt() }
-                SecureField("", text: $password, prompt: Text(createMode ? "Password (optional)" : "Password (if set)"))
+                SecureField("", text: $password, prompt: Text(createMode ? "Password" : "Password (if set)"))
                     .accessibilityLabel("Password")
                     .multilineTextAlignment(.center)
                     .textContentType(.password)
@@ -111,8 +114,10 @@ struct AuthView: View {
                 .buttonStyle(.borderedProminent)
                 .controlSize(.large)
                 .frame(maxWidth: .infinity, alignment: .center)
-                .disabled(isBusy || username.isEmpty || (createMode && fullName.isEmpty))
+                .disabled(isBusy || username.isEmpty || (createMode && (fullName.isEmpty || !PasswordPolicy.problems(password).isEmpty)))
                 .keyboardShortcut(.defaultAction)
+
+                if createMode { passwordRules }
 
                 if let errorMessage = errorMessage ?? store.errorMessage {
                     Text(errorMessage)
@@ -138,6 +143,19 @@ struct AuthView: View {
             .buttonStyle(.plain)
             .foregroundStyle(.tint)
 
+            if !createMode, let manager = store.dataLocation {
+                Button("Open data from external storage…") { showOpenDrive = true }
+                    .buttonStyle(.plain)
+                    .foregroundStyle(.tint)
+                    .sheet(isPresented: $showOpenDrive) {
+                        #if os(macOS)
+                        OpenDriveSheet(manager: manager)
+                        #else
+                        iOSOpenDriveSheet(manager: manager)
+                        #endif
+                    }
+            }
+
             Text(createMode
                  ? "Without a password, anyone with access to \(deviceName) can sign in. Encrypted snapshots use their own passphrase."
                  : "Without a password, anyone with access to \(deviceName) can sign in.")
@@ -152,6 +170,21 @@ struct AuthView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
+    /// Live checklist for the new password.
+    private var passwordRules: some View {
+        let problems = PasswordPolicy.problems(password)
+        return VStack(alignment: .leading, spacing: 3) {
+            Text("Password: \(PasswordPolicy.hint)")
+                .foregroundStyle(.secondary)
+            if !password.isEmpty || !problems.isEmpty {
+                ForEach(problems, id: \.self) { Text("• \($0)").foregroundStyle(.orange) }
+                if problems.isEmpty { Text("Password meets the rules.").foregroundStyle(.green) }
+            }
+        }
+        .font(.caption)
+        .frame(maxWidth: 360, alignment: .leading)
+    }
+
     private func attempt() {
         guard !isBusy && !username.isEmpty else { return }
         isBusy = true
@@ -162,10 +195,13 @@ struct AuthView: View {
 
             do {
                 if createMode {
-                    _ = try await auth.createProfile(fullName: fullName, username: username, password: password)
+                    _ = try await auth.createProfile(fullName: fullName, username: username, password: password, enforcePolicy: true)
                 } else {
                     _ = try await auth.signIn(username: username, password: password)
                 }
+                // This screen signs in through AuthManager directly, so tell the data-folder manager here.
+                store.dataLocation?.sessionStarted(password: password)
+                if createMode { store.dataLocation?.offerSetup = true }
             } catch {
                 errorMessage = error.localizedDescription
             }

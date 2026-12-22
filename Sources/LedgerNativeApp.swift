@@ -6,6 +6,7 @@ import SwiftData
 struct LedgerNativeApp: App {
     @StateObject private var store: LedgerStore
     @StateObject private var auth: AuthManager
+    @StateObject private var dataLocation: DataLocationManager
     @State private var container: ModelContainer?
     @Environment(\.scenePhase) private var scenePhase
     @AppStorage("ledger.appearance") private var appearance = "system"
@@ -16,7 +17,10 @@ struct LedgerNativeApp: App {
         auth.modelContext = container?.mainContext
         let store = LedgerStore()
         store.configure(modelContext: container?.mainContext, auth: auth)
+        let dataLocation = DataLocationManager()
+        dataLocation.attach(store: store)
         LedgerCloudMonitor.shared.start { [weak store] in await store?.reloadAfterCloudImport() }
+        _dataLocation = StateObject(wrappedValue: dataLocation)
         _store = StateObject(wrappedValue: store)
         _auth = StateObject(wrappedValue: auth)
         _container = State(initialValue: container)
@@ -48,6 +52,7 @@ struct LedgerNativeApp: App {
             }
             .environmentObject(store)
             .environmentObject(auth)
+            .environmentObject(dataLocation)
             .task {
                 await store.startup()
             }
@@ -55,6 +60,9 @@ struct LedgerNativeApp: App {
             .onChange(of: scenePhase) { _, phase in
                 if phase == .active {
                     _ = auth.enforceSessionValidity()
+                    dataLocation.foregrounded()
+                } else if phase == .background {
+                    dataLocation.backgrounded()
                 }
             }
         }

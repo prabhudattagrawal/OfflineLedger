@@ -10,6 +10,16 @@ All notable changes to OfflineLedger are documented here.
 
 ### Added
 
+- Mac: Settings > Data location. Keep an encrypted copy of a profile in a folder
+  or on a external storage, chosen per profile. The copy is merged in at sign-in and
+  rewritten a few seconds after each change, on sign-out and when the app goes
+  to the background. Files are encrypted with a random folder key wrapped by the
+  profile password and an optional recovery key. A missing or different drive is
+  detected and never written to. New profiles are offered the choice right after
+  they are created. The profile record (name, username, password verifier) is saved in an
+  encrypted file there too, and "Open data from external storage…" on the
+  sign-in screen restores a profile and its data on another Mac. (iPhone is
+  not built yet.)
 - Optional Reference ID on income and expense entries (bank, UPI or invoice
   number). Shown in lists, searchable in Activity, and kept in snapshots. Older
   snapshots and ledgers open unchanged.

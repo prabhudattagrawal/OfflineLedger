@@ -36,6 +36,8 @@ final class LedgerStore: ObservableObject {
 
     var modelContext: ModelContext?
     var auth: AuthManager?
+    /// Keeps the optional encrypted copy in a user-chosen folder (Mac only for now).
+    weak var dataLocation: DataLocationManager?
     private var profileID: String?
     private var sessionObserver: AnyCancellable?
     private struct PendingSnapshotImport {
@@ -93,6 +95,7 @@ final class LedgerStore: ObservableObject {
             do {
                 try refreshState(profileID: id)
                 status = Self.savedStatus
+                dataLocation?.loadRecord()
             } catch {
                 errorMessage = error.localizedDescription
             }
@@ -109,15 +112,18 @@ final class LedgerStore: ObservableObject {
             let profileModel = try await auth.signIn(username: username, password: password)
             try refreshState(profileID: profileModel.id)
             status = Self.savedStatus
+            dataLocation?.sessionStarted(password: password)
         }
     }
 
     func createProfile(fullName: String, username: String, password: String) async {
         await perform("Creating profile…") {
             guard let auth else { throw LedgerError.message("Sign in is unavailable.") }
-            let profileModel = try await auth.createProfile(fullName: fullName, username: username, password: password)
+            let profileModel = try await auth.createProfile(fullName: fullName, username: username, password: password, enforcePolicy: true)
             try refreshState(profileID: profileModel.id)
             status = Self.savedStatus
+            dataLocation?.sessionStarted(password: password)
+            dataLocation?.offerSetup = true
         }
     }
 
@@ -174,6 +180,7 @@ final class LedgerStore: ObservableObject {
     }
 
     func signOut() async {
+        await dataLocation?.prepareSignOut()
         auth?.signOut()
         resetSessionState()
         status = "Signed out"
@@ -187,6 +194,7 @@ final class LedgerStore: ObservableObject {
                 try refreshState(profileID: id)
             }
             status = "Password updated"
+            await dataLocation?.passwordChanged(to: new)
         }
     }
 

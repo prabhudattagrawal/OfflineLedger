@@ -6,6 +6,7 @@ struct LedgerNativeiOSApp: App {
     @Environment(\.scenePhase) private var scenePhase
     @StateObject private var auth: AuthManager
     @StateObject private var store: LedgerStore
+    @StateObject private var dataLocation: DataLocationManager
     @State private var container: ModelContainer?
     @State private var startupError: String?
 
@@ -15,7 +16,10 @@ struct LedgerNativeiOSApp: App {
         auth.modelContext = container?.mainContext
         let store = LedgerStore()
         store.configure(modelContext: container?.mainContext, auth: auth)
+        let dataLocation = DataLocationManager()
+        dataLocation.attach(store: store)
         LedgerCloudMonitor.shared.start { [weak store] in await store?.reloadAfterCloudImport() }
+        _dataLocation = StateObject(wrappedValue: dataLocation)
         _store = StateObject(wrappedValue: store)
         _auth = StateObject(wrappedValue: auth)
         _container = State(initialValue: container)
@@ -53,6 +57,7 @@ struct LedgerNativeiOSApp: App {
             }
             .environmentObject(auth)
             .environmentObject(store)
+            .environmentObject(dataLocation)
             .tint(.accentColor)
             .alert("Could Not Prepare Local Data", isPresented: Binding(
                 get: { startupError != nil },
@@ -65,6 +70,9 @@ struct LedgerNativeiOSApp: App {
             .onChange(of: scenePhase) { _, phase in
                 if phase == .active {
                     _ = auth.enforceSessionValidity()
+                    dataLocation.foregrounded()
+                } else if phase == .background {
+                    dataLocation.backgrounded()
                 }
             }
         }

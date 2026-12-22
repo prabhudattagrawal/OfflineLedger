@@ -33,6 +33,7 @@ struct iOSSettingsView: View {
     @Environment(\.modelContext) private var modelContext
     @EnvironmentObject private var auth: AuthManager
     @EnvironmentObject private var store: LedgerStore
+    @EnvironmentObject private var dataLocation: DataLocationManager
     @Query private var profiles: [ProfileModel]
     @State private var showChangePassword = false
     @State private var snapshotPassphrase = ""
@@ -99,6 +100,8 @@ struct iOSSettingsView: View {
                         .foregroundStyle(.secondary)
                 }
 
+                iOSDataLocationSection()
+
                 Section("Ledger") {
                     NavigationLink("Category rules") { iOSCategoryRulesView() }
                     NavigationLink("Budget progress") { iOSBudgetsView() }
@@ -122,7 +125,7 @@ struct iOSSettingsView: View {
 
                 Section {
                     Button("Sign out", role: .destructive) {
-                        auth.signOut()
+                        Task { await store.signOut() }
                     }
                 }
             }
@@ -283,6 +286,7 @@ struct iOSSettingsView: View {
 struct ChangePasswordView: View {
     @Environment(\.dismiss) private var dismiss
     @EnvironmentObject private var auth: AuthManager
+    @EnvironmentObject private var store: LedgerStore
     @Query private var profiles: [ProfileModel]
 
     @State private var currentPassword = ""
@@ -357,6 +361,7 @@ struct ChangePasswordView: View {
             defer { isBusy = false }
             do {
                 try await auth.changePassword(current: current, new: updated)
+                await store.dataLocation?.passwordChanged(to: updated)
                 dismiss()
             } catch {
                 errorMessage = error.localizedDescription

@@ -22,6 +22,7 @@ private extension EnvironmentValues {
 struct LedgerRootView: View {
     @EnvironmentObject private var store: LedgerStore
     @EnvironmentObject private var auth: AuthManager
+    @EnvironmentObject private var dataLocation: DataLocationManager
     @State private var selection: LedgerPage? = .overview
 
     var body: some View {
@@ -115,6 +116,18 @@ struct LedgerRootView: View {
             }
         }
         .environment(\.navigateLedgerPage) { page in selection = page }
+        .task(id: dataLocation.offerSetup) {
+            guard dataLocation.offerSetup, auth.isSignedIn else { return }
+            // A sheet requested while the window is still switching screens is dropped.
+            try? await Task.sleep(for: .milliseconds(700))
+            guard !Task.isCancelled else { return }
+            dataLocation.offerSetup = false
+            dataLocation.showSetup = true
+        }
+        .sheet(isPresented: $dataLocation.showSetup) {
+            DataLocationSetupSheet()
+                .environmentObject(dataLocation)
+        }
     }
 
     private func resizeWindow(signedIn: Bool) {
@@ -367,7 +380,7 @@ private struct SignInView: View {
                     .noAutocapitalization()
                     .autocorrectionDisabled()
                     .onSubmit { attempt() }
-                SecureField("", text: $password, prompt: Text(createMode ? "Password (optional)" : "Password (if set)"))
+                SecureField("", text: $password, prompt: Text(createMode ? "Password" : "Password (if set)"))
                     .accessibilityLabel("Password")
                     .multilineTextAlignment(.center)
                     .textContentType(.password)
@@ -1081,6 +1094,7 @@ private struct RecordListView: View {
 
 private struct SettingsView: View {
     @EnvironmentObject private var store: LedgerStore
+    @EnvironmentObject private var dataLocation: DataLocationManager
     @ObservedObject private var cloud = LedgerCloudMonitor.shared
     @State private var currentPassword = ""
     @State private var newPassword = ""
@@ -1106,6 +1120,7 @@ private struct SettingsView: View {
                     HealthCard(title: "Accounts", value: "\(store.rows("accounts").count)", note: "Active and archived")
                     HealthCard(title: "Profile", value: store.profile?["username"] as? String ?? "—", note: store.status)
                 }
+                DataLocationSection()
                 GroupBox("Encrypted snapshots") {
                     VStack(alignment: .leading, spacing: 12) {
                         Text("Export an encrypted snapshot of this profile, or import one to merge newer records. Snapshots need a passphrase of at least 8 characters; keep it safe because it cannot be recovered.")
@@ -1274,4 +1289,298 @@ private struct HealthCard: View {
     }
 }
 
+
+// MARK: - Data location
+
+private struct DataLocationSection: View {
+    @EnvironmentObject private var dataLocation: DataLocationManager
+    @State private var relinkSecret = ""
+    @State private var newRecoveryKey: String?
+
+    var body: some View {
+        GroupBox("Data location") {
+            VStack(alignment: .leading, spacing: 12) {
+                HStack(spacing: 8) {
+                    Image(systemName: icon)
+                        .foregroundStyle(color)
+                    Text(dataLocation.statusTitle).font(.headline)
+                    if dataLocation.isWorking { ProgressView().controlSize(.small) }
+                }
+                Text(dataLocation.statusDetail)
+                    .foregroundStyle(.secondary)
+                if let record = dataLocation.record {
+                    if let last = record.lastScan {
+                        Text("Last scanned \(last.formatted(date: .abbreviated, time: .shortened))")
+                            .font(.caption).foregroundStyle(.secondary)
+                    }
+                    if let error = record.lastError, dataLocation.state != .needsKey {
+                        Text(error).font(.caption).foregroundStyle(.red)
+                    }
+                }
+                if let message = dataLocation.message {
+                    Text(message).font(.callout).foregroundStyle(.orange)
+                }
+                if dataLocation.state == .needsKey {
+                    HStack {
+                        SecureField("Old password or recovery key", text: $relinkSecret)
+                            .textFieldStyle(.roundedBorder)
+                            .frame(maxWidth: 320)
+                        Button("Re-link") {
+                            let secret = relinkSecret
+                            relinkSecret = ""
+                            Task { await dataLocation.relink(secret: secret) }
+                        }
+                        .disabled(relinkSecret.isEmpty)
+                    }
+                }
+                HStack {
+                    Button(dataLocation.isConfigured ? "Choose another folder…" : "Choose folder or external storage…") {
+                        dataLocation.showSetup = true
+                    }
+                    .buttonStyle(.borderedProminent)
+                    if dataLocation.isConfigured {
+                        Button("Sync now") { Task { await dataLocation.syncNow() } }
+                            .buttonStyle(.bordered)
+                            .disabled(dataLocation.isWorking)
+                        Button("Use this device only") { dataLocation.useDefault() }
+                            .buttonStyle(.bordered)
+                        if let path = dataLocation.record?.displayPath {
+                            Button("Show in Finder") {
+                                NSWorkspace.shared.open(URL(fileURLWithPath: path))
+                            }
+                            .buttonStyle(.bordered)
+                        }
+                    }
+                }
+                if dataLocation.isConfigured, dataLocation.record?.hasRecoveryKey == false,
+                   dataLocation.state == .connected {
+                    Button("Create a recovery key…") {
+                        Task { newRecoveryKey = await dataLocation.addRecoveryKey() }
+                    }
+                    .buttonStyle(.link)
+                }
+                Text("Everything on the drive is encrypted. Without the profile password or recovery key it cannot be read.")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.vertical, 6)
+        }
+        .sheet(item: Binding(
+            get: { newRecoveryKey.map { RecoveryKeyItem(key: $0) } },
+            set: { if $0 == nil { newRecoveryKey = nil } }
+        )) { item in
+            RecoveryKeyConfirmView(key: item.key, onDone: { newRecoveryKey = nil }, onSkip: nil)
+        }
+    }
+
+    private var icon: String {
+        switch dataLocation.state {
+        case .connected: "externaldrive.fill.badge.checkmark"
+        case .notConfigured: "internaldrive"
+        default: "externaldrive.badge.exclamationmark"
+        }
+    }
+
+    private var color: Color {
+        switch dataLocation.state {
+        case .connected: .green
+        case .notConfigured: .secondary
+        default: .orange
+        }
+    }
+}
+
+private struct RecoveryKeyItem: Identifiable {
+    let key: String
+    var id: String { key }
+}
+
+/// Shows the recovery key once and asks for its last characters to prove it was saved.
+private struct RecoveryKeyConfirmView: View {
+    let key: String
+    let onDone: () -> Void
+    let onSkip: (() -> Void)?
+    @State private var typed = ""
+    @State private var copied = false
+
+    private var expected: String { String(FolderKeyring.normalizeRecoveryKey(key).suffix(4)) }
+    private var confirmed: Bool { typed.uppercased().filter { !$0.isWhitespace } == expected }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            Text("Your recovery key").font(.title2.bold())
+            Text("If you forget your profile password, this is the only way to open the data on the drive. It is shown once. Save it somewhere safe, away from the drive.")
+                .foregroundStyle(.secondary)
+            Text(key)
+                .font(.system(.title3, design: .monospaced).bold())
+                .textSelection(.enabled)
+                .padding(10)
+                .frame(maxWidth: .infinity)
+                .background(Color.secondary.opacity(0.12), in: RoundedRectangle(cornerRadius: 8))
+            HStack {
+                Button(copied ? "Copied" : "Copy") {
+                    NSPasteboard.general.clearContents()
+                    NSPasteboard.general.setString(key, forType: .string)
+                    copied = true
+                }
+                Button("Save as file…") { saveFile() }
+                Button("Print…") { printKey() }
+            }
+            TextField("Type the last 4 characters to confirm you saved it", text: $typed)
+                .textFieldStyle(.roundedBorder)
+            HStack {
+                if let onSkip {
+                    Button("Skip (not recommended)") { onSkip() }
+                }
+                Spacer()
+                Button("Done") { onDone() }
+                    .buttonStyle(.borderedProminent)
+                    .disabled(!confirmed)
+            }
+            if onSkip != nil {
+                Text("If you skip, a forgotten password means the drive's data cannot be recovered. You can create a recovery key later in Settings > Data location.")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+        }
+        .padding(24)
+        .frame(width: 520)
+    }
+
+    private func saveFile() {
+        let panel = NSSavePanel()
+        panel.nameFieldStringValue = "OfflineLedger recovery key.txt"
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        try? "OfflineLedger recovery key\n\n\(key)\n".write(to: url, atomically: true, encoding: .utf8)
+    }
+
+    private func printKey() {
+        let view = NSTextView(frame: NSRect(x: 0, y: 0, width: 468, height: 200))
+        view.string = "OfflineLedger recovery key\n\n\(key)\n\nKeep this somewhere safe, away from the drive."
+        view.font = .monospacedSystemFont(ofSize: 14, weight: .regular)
+        NSPrintOperation(view: view).run()
+    }
+}
+
+/// "Where should this profile's data be stored?" Used after creating a profile and from Settings.
+/// The folder is chosen first, so the recovery-key step only appears when it will protect something.
+private struct DataLocationSetupSheet: View {
+    @EnvironmentObject private var dataLocation: DataLocationManager
+    @Environment(\.dismiss) private var dismiss
+    @State private var recoveryKey = FolderKeyring.makeRecoveryKey()
+    @State private var step = 0
+    @State private var picked: URL?
+
+    var body: some View {
+        Group {
+            if !dataLocation.hasPassword {
+                VStack(alignment: .leading, spacing: 14) {
+                    Text("Where should this profile's data be stored?").font(.title2.bold())
+                    Text("A drive copy is encrypted with a key protected by your profile password, so external storage needs a password. This profile has no password, so it stays on this Mac. Set a password in Settings first, then sign in again.")
+                        .foregroundStyle(.secondary)
+                    HStack { Spacer(); Button("OK") { dismiss() }.buttonStyle(.borderedProminent) }
+                }
+                .padding(24)
+                .frame(width: 520)
+            } else if step == 0 {
+                VStack(alignment: .leading, spacing: 14) {
+                    Text("Where should this profile's data be stored?").font(.title2.bold())
+                    Text("OfflineLedger always keeps a working copy on this Mac. You can also keep an encrypted copy in a folder or on external storage (an Apple-formatted drive). It is updated after every change and merged back in when you sign in.")
+                        .foregroundStyle(.secondary)
+                    if let message = dataLocation.message {
+                        Text(message).foregroundStyle(.orange)
+                    }
+                    HStack {
+                        Button("This device only") { dismiss() }
+                        Spacer()
+                        if dataLocation.isWorking { ProgressView().controlSize(.small) }
+                        Button("Choose a folder or external storage…") { choose() }
+                            .buttonStyle(.borderedProminent)
+                            .disabled(dataLocation.isWorking)
+                    }
+                    Text("You can change this any time in Settings > Data location.")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+                .padding(24)
+                .frame(width: 520)
+            } else {
+                RecoveryKeyConfirmView(key: recoveryKey,
+                                       onDone: { finish(recoveryKey: recoveryKey) },
+                                       onSkip: { finish(recoveryKey: nil) })
+            }
+        }
+        .onAppear {
+            step = 0
+            picked = nil
+            recoveryKey = FolderKeyring.makeRecoveryKey()
+            dataLocation.message = nil
+        }
+    }
+
+    private func choose() {
+        guard let url = dataLocation.chooseFolderURL() else { return }
+        let info = dataLocation.inspectFolder(url)
+        if let problem = info.problem {
+            dataLocation.message = problem
+            return
+        }
+        picked = url
+        if info.hasRecovery {
+            finish(recoveryKey: nil)
+        } else {
+            step = 1
+        }
+    }
+
+    private func finish(recoveryKey: String?) {
+        guard let url = picked else { step = 0; return }
+        step = 0
+        Task {
+            if await dataLocation.setLocation(url, recoveryKey: recoveryKey) { dismiss() }
+        }
+    }
+}
+
+/// "Open data from external storage": restores a profile and its data on a Mac that does not have it.
+struct OpenDriveSheet: View {
+    @ObservedObject var manager: DataLocationManager
+    @Environment(\.dismiss) private var dismiss
+    @State private var folder: URL?
+    @State private var secret = ""
+    @State private var username = ""
+    @State private var done = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            Text("Open data from external storage").font(.title2.bold())
+            Text("Choose the folder or drive that holds an “OfflineLedger Data” folder, then enter the profile's password (or its recovery key). The profile and its data are restored on this Mac, then you sign in as usual.")
+                .foregroundStyle(.secondary)
+            HStack {
+                Button("Choose folder…") { folder = manager.chooseFolderURL() }
+                Text(folder?.path ?? "No folder chosen")
+                    .font(.caption).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
+            }
+            SecureField("Profile password or recovery key", text: $secret)
+                .textFieldStyle(.roundedBorder)
+            TextField("Username (only if the drive has several profiles)", text: $username)
+                .textFieldStyle(.roundedBorder)
+            if let message = manager.message {
+                Text(message).foregroundStyle(done ? .green : .orange)
+            }
+            HStack {
+                Button(done ? "Done" : "Cancel") { dismiss() }
+                Spacer()
+                if manager.isWorking { ProgressView().controlSize(.small) }
+                Button("Open") {
+                    guard let folder else { return }
+                    Task { done = await manager.openDrive(root: folder, secret: secret, username: username) }
+                }
+                .buttonStyle(.borderedProminent)
+                .disabled(folder == nil || secret.isEmpty || manager.isWorking || done)
+            }
+        }
+        .padding(24)
+        .frame(width: 520)
+        .onAppear { manager.message = nil }
+    }
+}
 #endif

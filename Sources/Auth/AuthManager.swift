@@ -40,6 +40,8 @@ enum AuthError: Error, LocalizedError, Equatable {
 final class AuthManager: ObservableObject {
     // Injected by the app entry point
     var modelContext: ModelContext?
+    /// Lets the data-location feature refuse a password change (for example to blank while a drive is linked).
+    var passwordChangeGuard: ((String) -> String?)?
 
     // Session
     @Published var currentProfileID: String?
@@ -259,7 +261,13 @@ final class AuthManager: ObservableObject {
 
     // MARK: - Create profile
 
-    func createProfile(fullName: String, username: String, password: String) async throws -> ProfileModel {
+    /// `enforcePolicy` applies the new-profile password rules (the sign-in screens
+    /// turn it on). Existing profiles keep whatever password they have.
+    func createProfile(fullName: String, username: String, password: String,
+                       enforcePolicy: Bool = false) async throws -> ProfileModel {
+        if enforcePolicy, let first = PasswordPolicy.problems(password).first {
+            throw AuthError.unknown("Password rule: \(first)")
+        }
         let trimmedUsername = username.trimmingCharacters(in: .whitespacesAndNewlines)
         try validateUsername(trimmedUsername)
         try validatePassword(password)
@@ -327,6 +335,7 @@ final class AuthManager: ObservableObject {
               let profileID = currentProfileID else {
             throw AuthError.sessionExpired
         }
+        if let refusal = passwordChangeGuard?(new) { throw AuthError.unknown(refusal) }
         if !new.isEmpty {
             try validatePassword(new)
         }
@@ -375,6 +384,37 @@ final class AuthManager: ObservableObject {
 }
 
 // MARK: - Password hashing (PBKDF2-SHA256, matches Python engine)
+
+/// Rules for the password of a NEW profile. Existing profiles are never checked
+/// against this, so nobody is locked out.
+enum PasswordPolicy {
+    static let minLength = 8
+    static let maxLength = 16
+    static let hint = "8–16 characters with at least 2 numbers and 2 special characters. @, # and _ cannot be next to each other."
+
+    static func isSpecial(_ c: Character) -> Bool {
+        c.isASCII && !c.isLetter && !c.isNumber && !c.isWhitespace && !c.isNewline && c.asciiValue.map { $0 > 32 && $0 < 127 } == true
+    }
+
+    /// Every rule that is not met yet, in plain words. Empty means the password is accepted.
+    static func problems(_ password: String) -> [String] {
+        var result: [String] = []
+        let chars = Array(password)
+        if chars.count < minLength || chars.count > maxLength {
+            result.append("Use \(minLength)–\(maxLength) characters (now \(chars.count)).")
+        }
+        let digits = chars.filter { $0.isASCII && $0.isNumber }.count
+        if digits < 2 { result.append("Add at least 2 numbers (now \(digits)).") }
+        let specials = chars.filter(isSpecial).count
+        if specials < 2 { result.append("Add at least 2 special characters such as ! $ % & * (now \(specials)).") }
+        let joined: Set<Character> = ["@", "#", "_"]
+        if zip(chars, chars.dropFirst()).contains(where: { joined.contains($0) && joined.contains($1) }) {
+            result.append("@, # and _ cannot be next to each other.")
+        }
+        if chars.contains(where: { $0.isWhitespace }) { result.append("Spaces are not allowed.") }
+        return result
+    }
+}
 
 enum AuthPassword {
     static let iterations = 310_000

@@ -10,6 +10,7 @@ struct iOSLedgerView: View {
 
     @EnvironmentObject private var store: LedgerStore
     @EnvironmentObject private var auth: AuthManager
+    @EnvironmentObject private var dataLocation: DataLocationManager
     @State private var section: Section = .overview
 
     var body: some View {
@@ -26,6 +27,16 @@ struct iOSLedgerView: View {
         }
         .task(id: auth.currentProfileID) {
             if auth.isSignedIn { await store.load() }
+        }
+        .task(id: dataLocation.offerSetup) {
+            guard dataLocation.offerSetup, auth.isSignedIn else { return }
+            try? await Task.sleep(for: .milliseconds(700))
+            guard !Task.isCancelled else { return }
+            dataLocation.offerSetup = false
+            dataLocation.showSetup = true
+        }
+        .sheet(isPresented: $dataLocation.showSetup) {
+            iOSDataLocationSetupSheet().environmentObject(dataLocation)
         }
         .alert("Ledger", isPresented: Binding(
             get: { store.errorMessage != nil },
